@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."   # repo root, so deploy/k8s/audit.yaml resolves wher
 [ "$(hostname)" = "fedfleet-vcn" ] || { echo "not fedfleet-vcn, stopping"; exit 1; }
 [ "${CONFIRM:-}" = "yes" ] || { echo "set CONFIRM=yes after Rohaan's go"; exit 1; }
 
-K3S_VERSION="v1.36.6+k3s1"   # pinned; join-agent.sh must use the same version
+K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as join-agent.sh; re-check the channel on the day
 POD_CIDR="10.42.0.0/16"
 
 # The live aggregator must be healthy and accepting sites: both services active, :9092 listening.
