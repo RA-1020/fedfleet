@@ -4,7 +4,14 @@
 # Run again: kubectl -n fedfleet-test delete job fedfleet-run, then apply.
 # The Job succeeds only if the run itself ends finished:completed: it starts the run without
 # --stream (whose exit only means the log stream ended) and then polls `flwr ls` for the status.
-# Change ROUNDS / RUN_CONFIG below. Assumes release "fft" in namespace fedfleet-test, insecure.
+# Change RUN_CONFIG / RUN_NAME below. Assumes release "fft" in namespace fedfleet-test, insecure.
+#
+# Every run gets its own folder, ~/fedfleet-runs-<RUN_NAME> on the SuperLink's run volume (as the
+# control API does), so runs never share rounds.jsonl or overwrite each other's checkpoint.
+# RUN_NAME empty = a new name from the date. If you set a name, use a new one for every run:
+# reuse it only with resume=true, to continue that run (with resume=false a reused name appends
+# to the old rounds.jsonl and overwrites its checkpoint). Do not put metrics-dir in RUN_CONFIG;
+# the Job adds it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -34,9 +41,20 @@ spec:
           args:
             - |
               set -eu
+              RUN_NAME="${RUN_NAME:-run-$(date -u +%Y%m%d-%H%M%S)}"
+              case "$RUN_NAME" in
+                [a-z0-9]*) ;;
+                *) echo "RUN_NAME must start with a lower-case letter or digit"; exit 1 ;;
+              esac
+              case "$RUN_NAME" in
+                *[!a-z0-9-]*) echo "RUN_NAME may only hold lower-case letters, digits and hyphens"; exit 1 ;;
+              esac
+              [ "${#RUN_NAME}" -le 40 ] || { echo "RUN_NAME is longer than 40 characters"; exit 1; }
+              echo "run name: $RUN_NAME (metrics in ~/fedfleet-runs-$RUN_NAME on the SuperLink)"
               mkdir -p "$FLWR_HOME"
               printf '[superlink.fedfleet-k8s]\naddress = "fft-superlink:8000"\ninsecure = true\n' > "$FLWR_HOME/config.toml"
-              out=$(flwr run . fedfleet-k8s --run-config "$RUN_CONFIG" 2>&1) || { echo "$out"; exit 1; }
+              cfg="$RUN_CONFIG metrics-dir='~/fedfleet-runs-$RUN_NAME'"
+              out=$(flwr run . fedfleet-k8s --run-config "$cfg" 2>&1) || { echo "$out"; exit 1; }
               echo "$out"
               run_id=$(echo "$out" | sed -n 's/.*Successfully started run \([0-9][0-9]*\).*/\1/p' | head -1)
               [ -n "$run_id" ] || { echo "no run id in the output above"; exit 1; }
@@ -55,6 +73,7 @@ spec:
             - { name: FLWR_HOME, value: /flwr-home }
             - { name: HOME, value: /tmp }
             - { name: RUN_CONFIG, value: "num-server-rounds=3" }
+            - { name: RUN_NAME, value: "" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1", memory: 1Gi }

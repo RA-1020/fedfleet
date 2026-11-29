@@ -16,7 +16,7 @@ superlink:
   # has 12 GB, most of it free. ESTIMATE, check with kubectl top.
   resources:
     requests: { cpu: 250m, memory: 1Gi }
-    limits:   { cpu: "1", memory: 3Gi }
+    limits:   { cpu: "2", memory: 3Gi }   # 2 like the default, until kubectl top shows what it needs
 
 # Azure B2s: 2 vCPU and 4 GiB, shared with k3s itself (about 0.5 GiB) and, for now, the live
 # site's systemd service. ESTIMATES, to be checked with `kubectl top pods` on the first run.

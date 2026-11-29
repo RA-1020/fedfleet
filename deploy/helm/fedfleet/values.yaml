@@ -18,7 +18,7 @@ superlink:
     storageClass: local-path
   resources:
     requests: { cpu: 250m, memory: 512Mi }
-    limits:   { cpu: 500m, memory: 1Gi }
+    limits:   { cpu: "2", memory: 1Gi }   # 500m throttled the ServerApp and broke TLS runs (No heartbeat); 2 passed
 
 # Default resources of each site; a site entry may set its own `resources`.
 supernode:
