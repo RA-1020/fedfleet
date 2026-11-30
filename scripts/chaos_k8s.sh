@@ -25,7 +25,7 @@ n=$(H online 0)
 echo "   sites online on the cluster SuperLink: $n (need 3)"
 [ "${n:-0}" -ge 3 ] || { echo "!! not all 3 sites are online on the cluster; see PHASE4.md step 6"; exit 1; }
 ssh "ubuntu@$AGG" "sudo k3s kubectl -n chaos-mesh get pods --no-headers" | awk '{print "   " $0}'
-if ssh "ubuntu@$AGG" "sudo k3s kubectl -n fedfleet exec deploy/fedfleet-superlink -- test -e /home/fedfleet/fedfleet-runs-$NAME"; then
+if ssh "ubuntu@$AGG" "sudo k3s kubectl -n fedfleet exec deploy/fedfleet-superlink -- test -e /home/fedfleet/fedfleet-runs-$NAME 2>/dev/null"; then
   echo "!! run folder fedfleet-runs-$NAME already exists on the cluster; pick a new name"; exit 1
 fi
 
