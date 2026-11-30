@@ -176,3 +176,57 @@ def test_hold_hands_a_controller_started_vm_to_the_person(tmp_path):
     for t in range(1080, 4000, 20):
         c.tick(t)
     assert az.calls == ["start"] and "handed_to_person" in events(tmp_path)
+
+
+# --- capacity strategies (8.6): strategy.json and schedule.json -----------------------------
+
+def test_strategy_overrides_idle_time_within_bounds(tmp_path):
+    c, az, w = make(tmp_path, power="running", online=3)
+    c.st["started_by_controller"] = True; c.st["started_at"] = 1000; c.st["last_busy"] = 1000
+    (tmp_path / "strategy.json").write_text(json.dumps({"idle_s": 120}))
+    c.tick(1100)                                   # 100 s idle < 120: keep
+    assert az.calls == []
+    c.tick(1125)                                   # 125 s idle >= 120: deallocate
+    assert az.calls == ["deallocate"]
+    (tmp_path / "strategy.json").write_text(json.dumps({"idle_s": 5, "budget_min": 99999}))
+    assert c.strategy() == (60.0, 360.0)           # clamped: at least 60 s idle, at most 6 h budget
+
+
+def test_lead_starts_vm_before_scheduled_request(tmp_path):
+    c, az, w = make(tmp_path, online=2)
+    (tmp_path / "schedule.json").write_text(json.dumps({"lead_s": 120, "at": [2000, 2600]}))
+    c.tick(1850)                                   # 150 s before: too early
+    assert az.calls == []
+    c.tick(1885)                                   # 115 s before: start ahead of the request
+    assert az.calls == ["start"] and c.st["started_by_controller"]
+    assert events(tmp_path)[-1] == "scale_out_lead"
+
+
+def test_lead_keeps_vm_up_for_next_scheduled_request(tmp_path):
+    c, az, w = make(tmp_path, power="running", online=3)
+    c.st.update(started_by_controller=True, started_at=1000, last_busy=1000)
+    (tmp_path / "strategy.json").write_text(json.dumps({"idle_s": 120}))
+    (tmp_path / "schedule.json").write_text(json.dumps({"lead_s": 120, "at": [1400]}))
+    c.tick(1300)                                   # idle 300 s, but a request is 100 s away: keep
+    assert az.calls == []
+    c.tick(1500)                                   # request time passed long ago (>60 s): may scale in
+    assert az.calls == ["deallocate"]
+
+
+def test_lead_respects_hold_and_budget(tmp_path):
+    c, az, w = make(tmp_path, online=2)
+    (tmp_path / "schedule.json").write_text(json.dumps({"lead_s": 120, "at": [2000]}))
+    (tmp_path / "hold").write_text("")
+    c.tick(1950)
+    assert az.calls == []                          # a person holds the VM: hands off
+    (tmp_path / "hold").unlink()
+    c.st["minutes"] = {el.utc_day(1950): 500.0}
+    c.tick(1960)
+    assert az.calls == [] and events(tmp_path)[-1] == "scale_out_refused_budget"
+
+
+def test_no_schedule_means_lag_as_before(tmp_path):
+    c, az, w = make(tmp_path, online=2)
+    (tmp_path / "schedule.json").write_text("not json")
+    c.tick(1000)
+    assert az.calls == []                          # nothing queued, no valid schedule: no start
