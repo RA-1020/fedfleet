@@ -25,6 +25,14 @@ read, instanceView/read, start and deallocate on this one VM (deploy/elastic/REA
 secret is a root-only file handed to the service by systemd (LoadCredential=azure-sp), so this
 process can read it but the ubuntu user's shell cannot.
 
+Capacity strategies (task 8.6, for experiment E6): ~/fedfleet-elastic/strategy.json, read every
+tick, may override the idle time and the daily budget without a restart, e.g. {"idle_s": 120,
+"budget_min": 240}. ~/fedfleet-elastic/schedule.json, {"lead_s": 120, "at": [<epoch>, ...]}, turns
+on the lead strategy: the VM is started lead_s before each scheduled request (if it is
+deallocated, the budget allows it and no person holds it), and it is not scaled in while a
+scheduled request is less than lead_s away. Without that file the controller lags (reacts to
+queued runs only), as before. Both files are written by scripts/e6_run.py and removed after it.
+
 Every action is appended to ~/fedfleet-elastic/events.jsonl (for the elasticity measurements)
 and the current state is in ~/fedfleet-elastic/state.json (read by /status and the exporter).
 """
@@ -170,6 +178,36 @@ class Controller:
         self.st["last_action"] = rec
         log(f"{kind} {json.dumps(kw)[:300]}")
 
+    def _json(self, name: str) -> dict:
+        try:
+            v = json.loads((self.root / name).read_text())
+            return v if isinstance(v, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def strategy(self) -> tuple[float, float]:
+        """idle_s and budget_min for this tick: strategy.json may override them, within bounds."""
+        s = self._json("strategy.json")
+        idle, budget = self.idle_s, self.budget_min
+        try:
+            if "idle_s" in s:
+                idle = min(max(float(s["idle_s"]), 60.0), 3600.0)
+            if "budget_min" in s:
+                budget = min(max(float(s["budget_min"]), 0.0), 360.0)   # never more than 6 h a day
+        except (TypeError, ValueError):
+            pass
+        return idle, budget
+
+    def scheduled(self) -> tuple[float, list[float]]:
+        """lead_s and the scheduled request times from schedule.json (empty: no lead strategy)."""
+        s = self._json("schedule.json")
+        try:
+            lead = min(max(float(s.get("lead_s", 0)), 0.0), 1800.0)
+            times = sorted(float(t) for t in s.get("at", []))
+        except (TypeError, ValueError):
+            return 0.0, []
+        return lead, times
+
     def queue(self) -> list[tuple[Path, dict]]:
         out = []
         for f in sorted((self.root / "queue").glob("*.json")):
@@ -201,6 +239,12 @@ class Controller:
         st["last_tick"] = now
         st["minutes"] = {d: m for d, m in st["minutes"].items() if d >= utc_day(now - 14 * 86400)}
         spent = st["minutes"].get(utc_day(now), 0.0)
+        idle_s, budget_min = self.strategy()
+        lead_s, sched = self.scheduled()
+        # A scheduled request less than lead_s away (or due in the last 60 s): the lead strategy
+        # wants the VM up for it.
+        soon = [t for t in sched if now - 60 <= t <= now + lead_s] if lead_s else []
+        st["strategy"] = {"idle_s": idle_s, "lead_s": lead_s, "scheduled_left": len([t for t in sched if t > now])}
         st["vm_minutes_today"] = round(spent, 2)
         st["vm_cost_today"] = round(spent / 60 * RATE_PER_HOUR, 5)
         if power == "deallocated" and st["started_by_controller"]:
@@ -254,11 +298,11 @@ class Controller:
                 self.event(now, "site_not_joined", run=f.stem, online=online, needed=need,
                            running_s=round(now - st.get("running_since", now), 1))
             elif power in ("deallocated", "stopped"):
-                if spent >= self.budget_min:
+                if spent >= budget_min:
                     if st.get("budget_blocked_day") != utc_day(now):
                         st["budget_blocked_day"] = utc_day(now)
                         self.event(now, "scale_out_refused_budget", minutes_today=round(spent, 1),
-                                   budget=self.budget_min, run=f.stem)
+                                   budget=budget_min, run=f.stem)
                 else:
                     code = self.az.start()
                     st["started_by_controller"] = True
@@ -266,9 +310,25 @@ class Controller:
                     self.event(now, "scale_out", reason=f"run {f.stem} needs {need} sites, {online} online",
                                azure_status=code, minutes_today=round(spent, 1))
 
-        # Scale in: only a VM this controller started, never during a run or with work queued.
-        if (st["started_by_controller"] and power == "running" and not active and not queue
-                and now - st.get("last_busy", st.get("started_at", now)) >= self.idle_s):
+        # Lead: start the VM ahead of a scheduled request, so it does not wait for the cold start.
+        if soon and not queue and power in ("deallocated", "stopped") and not held:
+            if spent >= budget_min:
+                if st.get("budget_blocked_day") != utc_day(now):
+                    st["budget_blocked_day"] = utc_day(now)
+                    self.event(now, "scale_out_refused_budget", minutes_today=round(spent, 1),
+                               budget=budget_min, run="scheduled")
+            else:
+                code = self.az.start()
+                st["started_by_controller"] = True
+                st["started_at"] = now
+                st["last_busy"] = now
+                self.event(now, "scale_out_lead", due_in_s=round(min(soon) - now, 1), lead_s=lead_s,
+                           azure_status=code, minutes_today=round(spent, 1))
+
+        # Scale in: only a VM this controller started, never during a run, with work queued, or
+        # with a scheduled request less than lead_s away.
+        if (st["started_by_controller"] and power == "running" and not active and not queue and not soon
+                and now - st.get("last_busy", st.get("started_at", now)) >= idle_s):
             code = self.az.deallocate()
             self.event(now, "scale_in", idle_s=round(now - st.get("last_busy", now), 1), azure_status=code,
                        up_s=round(now - st.get("started_at", now), 1))
