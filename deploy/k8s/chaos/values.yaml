@@ -2,13 +2,12 @@
 chaosDaemon:
   runtime: containerd
   socketPath: /run/k3s/containerd/containerd.sock   # k3s embeds containerd here, not /run/containerd
-# Only the fedfleet namespace: experiments and the pods they may select are limited to it
-# (Chaos Mesh docs, "Install Chaos Mesh using Helm", namespace scope).
-clusterScoped: false
+# Cluster-scoped controller (the chart default), but it acts only on pods in namespaces annotated
+# chaos-mesh.org/inject=enabled; only fedfleet carries it. The namespace-scoped mode
+# (clusterScoped: false) was tried first: its controller never started on this cluster
+# ("timed out waiting for cache to be synced for Kind AzureChaos", 30 Nov 2026).
 controllerManager:
-  targetNamespace: fedfleet
   replicaCount: 1               # default 3; one is enough for a two-node cluster
-dnsServer:
-  targetNamespace: fedfleet
+  enableFilterNamespace: true
 dashboard:
   create: false                 # not needed; experiments are applied as YAML
