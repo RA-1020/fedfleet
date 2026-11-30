@@ -68,8 +68,8 @@ jobstatus() {   # fields can be empty, so label them before splitting
     { if ($0 ~ /s=1/) print "succeeded"; else if ($0 ~ /f=[1-9]/) print "failed"; else print "active" }'
 }
 
-kill_and_time() {   # $1 = site | superlink
-  local mode="$1" sel file target old t0 t_new="" t_ready="" t_any="" t_online="" n pods
+kill_and_time() {   # $1 = site | superlink; prints each time as soon as it is seen
+  local mode="$1" sel file target old t0 t_new="" t_ready="" t_any="" t_done="" pods since deadline
   case "$mode" in
     site) sel="app.kubernetes.io/name=supernode,fedfleet.io/site=site2"; file=podkill-site2; target=1 ;;
     superlink) sel="app.kubernetes.io/name=superlink"; file=podkill-superlink; target=3 ;;
@@ -78,29 +78,34 @@ kill_and_time() {   # $1 = site | superlink
   old=$($K get pod -l "$sel" -o jsonpath='{.items[0].metadata.name}')
   $K delete podchaos "$file" --ignore-not-found >/dev/null
   t0=$(now)
+  since=$(date -u -d "@${t0%.*}" +%Y-%m-%dT%H:%M:%SZ)
+  deadline=$(( ${t0%.*} + 300 ))
   sudo k3s kubectl apply -f "deploy/k8s/chaos/$file.yaml" >/dev/null
   echo "T0 $t0 PodChaos $file applied (killing $old)"
-  for _ in $(seq 1 600); do
+  mark() { awk -v n="$1" -v t="$2" -v z="$t0" 'BEGIN { printf "   %-34s +%.1f s\n", n, t - z }'; }
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     pods=$($K get pod -l "$sel" -o jsonpath='{range .items[*]}{.metadata.name} {.metadata.deletionTimestamp} {.status.containerStatuses[0].ready}{"\n"}{end}' 2>/dev/null)
-    if [ -z "$t_new" ] && echo "$pods" | awk -v o="$old" '$1 != o {f=1} END {exit !f}'; then t_new=$(now); fi
-    if [ -z "$t_ready" ] && echo "$pods" | awk -v o="$old" '$1 != o && NF == 2 && $2 == "true" {f=1} END {exit !f}'; then t_ready=$(now); fi
+    if [ -z "$t_new" ] && echo "$pods" | awk -v o="$old" '$1 != o {f=1} END {exit !f}'; then t_new=$(now); mark "new pod created" "$t_new"; fi
+    if [ -z "$t_ready" ] && echo "$pods" | awk -v o="$old" '$1 != o && NF == 2 && $2 == "true" {f=1} END {exit !f}'; then t_ready=$(now); mark "new pod Ready" "$t_ready"; fi
     if [ -n "$t_ready" ]; then
-      # Two readings: sites listed online at all (Flower may keep a node "online" until its
-      # heartbeat times out), and sites whose online-at is after the kill (a real reconnect).
-      [ -z "$t_any" ] && [ "$(online 0)" -ge "$target" ] 2>/dev/null && t_any=$(now)
-      n=$(online "$t0")
-      if [ "${n:-0}" -ge "$target" ]; then t_online=$(now); break; fi
+      if [ -z "$t_any" ] && [ "$(online 0)" -ge "$target" ] 2>/dev/null; then t_any=$(now); mark "$target site(s) listed online" "$t_any"; fi
+      if [ "$mode" = site ]; then
+        # A restarted site process registers again, so its online-at moves past T0.
+        if [ "$(online "$t0")" -ge 1 ] 2>/dev/null; then t_done=$(now); mark "site 2 reconnected (online-at)" "$t_done"; break; fi
+      else
+        # After a SuperLink restart Flower keeps each site's old online-at (same database), so
+        # reconnection is read from the site 2 pod's own log; chaos_k8s.sh reads the Mac sites' logs.
+        if $K logs deploy/fedfleet-supernode-site2 --since-time="$since" 2>/dev/null | grep -q "Connection successful"; then
+          t_done=$(now); mark "site 2 reconnected (its log)" "$t_done"
+          $K logs deploy/fedfleet-supernode-site2 --since-time="$since" 2>/dev/null | grep "Connection successful" | tail -1 | sed 's/^/   site 2: /'
+          break
+        fi
+      fi
     fi
     sleep 0.5
   done
-  python3 - "$t0" "${t_new:-0}" "${t_ready:-0}" "${t_any:-0}" "${t_online:-0}" "$target" <<'PY'
-import sys
-t0, a, b, c, d = map(float, sys.argv[1:6])
-k = sys.argv[6]
-for name, t in (("new pod created", a), ("new pod Ready", b), (f"{k} listed online", c),
-                (f"{k} reconnected (online-at)", d)):
-    print(f"   {name:30s} {'- (not seen within 5 min)' if t == 0 else f'+{t - t0:.1f} s'}")
-PY
+  [ -z "$t_done" ] && echo "   (stopped timing after 5 min; anything not shown above was not seen)"
+  return 0
 }
 
 case "${1:-}" in

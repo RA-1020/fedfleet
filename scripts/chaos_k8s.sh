@@ -57,7 +57,14 @@ wait_rounds "$KILL_AFTER" || exit 1
 
 if [ "$MODE" != baseline ]; then
   echo "== kill the $MODE pod (Chaos Mesh PodChaos), times from the moment it is applied"
+  l0=$(wc -l < logs/site-0.log 2>/dev/null || echo 0); l1=$(wc -l < logs/site-1.log 2>/dev/null || echo 0)
   H kill "$MODE"
+  if [ "$MODE" = superlink ]; then
+    # Flower's own reconnect durations, counted from each site's first failed attempt.
+    sleep 10
+    tail -n +"$((l0 + 1))" logs/site-0.log 2>/dev/null | grep "Connection successful" | tail -1 | sed 's/^/   site 0: /'
+    tail -n +"$((l1 + 1))" logs/site-1.log 2>/dev/null | grep "Connection successful" | tail -1 | sed 's/^/   site 1: /'
+  fi
 fi
 
 if [ "$MODE" = superlink ]; then
