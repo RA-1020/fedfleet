@@ -1,0 +1,46 @@
+# Namespace-scoped access for a team member on the k3s cluster (applied 30 Nov 2026 for hashim).
+#   sudo k3s kubectl apply -f deploy/k8s/access-member.yaml
+# The namespace enforces Pod Security "restricted": no root, no privileged pods, no host access,
+# seccompProfile RuntimeDefault required. The member gets Kubernetes' built-in "admin" role inside
+# fedfleet only (deployments, pods, services, volume claims, secrets, Helm releases) and a
+# read-only view of the nodes (for the chart's nodeSelectors). Nothing else in the cluster.
+# The kubeconfig is written by deploy/k8s/access-kubeconfig.sh; never use the admin kubeconfig.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fedfleet
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hashim
+  namespace: fedfleet
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hashim-admin
+  namespace: fedfleet
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}
+subjects:
+  - {kind: ServiceAccount, name: hashim, namespace: fedfleet}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fedfleet-node-reader
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hashim-node-reader
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: fedfleet-node-reader}
+subjects:
+  - {kind: ServiceAccount, name: hashim, namespace: fedfleet}

@@ -19,6 +19,10 @@ Files: `fedfleet-exporter.service`, `prometheus.yml`, `grafana-datasource.yaml`,
 `grafana-dashboards.yaml`, `fedfleet-dashboard.json`. Installation steps are run one at a time
 with the aggregator idle; they are recorded in the project plan as they are done.
 
+`prometheus-wait-tailscale.conf` is a systemd drop-in for the Prometheus package: Prometheus
+binds to the Tailscale address, so at boot it must wait until Tailscale has it. Without it,
+Prometheus failed after the reboot of 30 Nov 2026 (bind: cannot assign requested address).
+
 ## Alerts
 
 `fedfleet-alerts.yml` holds six Prometheus alerting rules: a FedFleet service down
