@@ -19,8 +19,10 @@ superlink:
   resources:
     requests: { cpu: 250m, memory: 512Mi }
     limits:   { cpu: "2", memory: 1Gi }   # 500m throttled the ServerApp and broke TLS runs (No heartbeat); 2 passed
+  externalFleetNodePort: null   # e.g. 30092: Fleet API for sites outside the cluster
 
-# Default resources of each site; a site entry may set its own `resources`.
+# Default resources of each site; a site entry may set its own `resources`, `tlsSecret` and
+# `dataClaim` (a PVC with the site's data/ and backbone.pt, mounted read-only at ~/fedfleet).
 supernode:
   resources:
     requests: { cpu: 500m, memory: 1Gi }
@@ -28,6 +30,7 @@ supernode:
 
 networkPolicy:
   enabled: true
+  externalSites: []          # CIDRs of outside sites admitted to 9092 through the NodePort
 
 numPartitions: 3
 sites:

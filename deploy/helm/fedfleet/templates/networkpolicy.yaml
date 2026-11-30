@@ -1,5 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
-# Only this release's sites may reach the Fleet API (9092), and only pods labelled
+# Only this release's sites (and the outside sites in networkPolicy.externalSites, through the
+# NodePort) may reach the Fleet API (9092), and only pods labelled
 # fedfleet.io/may-submit=true (the submit Job, later the control API) may reach Flower's
 # control port (8000), which can start runs. Everything else to the SuperLink is refused.
 # On the live machine the same port is bound to localhost and fronted by a token.
@@ -19,6 +20,9 @@ spec:
             matchLabels:
               app.kubernetes.io/name: supernode
               app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- range .Values.networkPolicy.externalSites }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
       ports:
         - { protocol: TCP, port: 9092 }
     - from:

@@ -10,3 +10,21 @@ spec:
   ports:
     - { name: control, port: 8000, targetPort: 8000 }
     - { name: fleet, port: 9092, targetPort: 9092 }
+{{- if .Values.superlink.externalFleetNodePort }}
+---
+# Sites outside the cluster (the Mac's sites 0 and 1) reach the Fleet API on this port of the
+# node that runs the SuperLink, over Tailscale. externalTrafficPolicy Local keeps the client's
+# address, so the NetworkPolicy can admit exactly those sites (networkPolicy.externalSites).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-superlink-external
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: superlink
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - { name: fleet, port: 9092, targetPort: 9092, nodePort: {{ .Values.superlink.externalFleetNodePort }} }
+{{- end }}

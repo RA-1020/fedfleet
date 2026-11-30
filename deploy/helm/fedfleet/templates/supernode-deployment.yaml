@@ -57,6 +57,11 @@ spec:
             {{- if $.Values.tls.enabled }}
             - { name: tls, mountPath: /tls, readOnly: true }
             {{- end }}
+            {{- if .dataClaim }}
+            # The run config names ~/fedfleet/data/... and ~/fedfleet/backbone.pt; HOME is /tmp,
+            # so the site's data volume is mounted read-only at /tmp/fedfleet.
+            - { name: data, mountPath: /tmp/fedfleet, readOnly: true }
+            {{- end }}
       volumes:
         - { name: tmp, emptyDir: {} }
         - { name: flwr-home, emptyDir: {} }
@@ -65,5 +70,11 @@ spec:
           secret:
             secretName: {{ default (printf "site-%d-auth" (int .partitionId)) .tlsSecret }}
             defaultMode: 0440
+        {{- end }}
+        {{- if .dataClaim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .dataClaim }}
+            readOnly: true
         {{- end }}
 {{- end }}

@@ -1,37 +1,45 @@
-# The real cluster: the k3s server on the Oracle aggregator, sites on the Azure node.
-#   helm upgrade --install fedfleet deploy/helm/fedfleet -n fedfleet --create-namespace \
+# The real cluster (Phase 4, 30 Nov 2026): a hybrid federation beside the live one.
+#   - the SuperLink (with the ServerApp) on the Oracle aggregator node, TLS + site authentication;
+#   - site 2 in the cluster, on the Azure node, reading its data from a read-only local volume
+#     (deploy/k8s/site2-data.yaml, created by the admin);
+#   - sites 0 and 1 stay on the Mac, outside the cluster (their data never moves), and reach the
+#     SuperLink over Tailscale on NodePort 30092 of the aggregator:
+#       FEDFLEET_SITE_PORT=30092 scripts/run_sites.sh fedfleet-agg 2 3
+# The live federation (systemd, ports 9092/8000) keeps running and is not touched.
+#   helm upgrade --install fedfleet deploy/helm/fedfleet -n fedfleet --reset-values \
 #     -f deploy/helm/fedfleet/values-real.yaml
-# Not for the live federation yet: the live SuperLink and site still run under systemd.
 image:
   repository: ghcr.io/ra-1020/fedfleet
-  # Published by .github/workflows/image.yml from main. Pin a commit tag (sha-<short>), not
-  # latest, so a rollout is repeatable; check the tag exists under the repository's Packages.
-  tag: sha-ee30147
+  # Published by .github/workflows/image.yml from main (check it under the repository's Packages).
+  tag: sha-ceadce1
   pullPolicy: IfNotPresent
+
+tls:
+  enabled: true              # Secrets superlink-tls (server.pem, server.key, ca.pem) and site-2-auth
 
 superlink:
   nodeSelector:
     fedfleet.io/role: control
-  # The ServerApp runs in this pod and evaluates the global model every round; the aggregator
-  # has 12 GB, most of it free. ESTIMATE, check with kubectl top.
+  # The ServerApp evaluates the global model every round inside this pod; the aggregator has
+  # 12 GB with about 10 GB free. ESTIMATE, check with kubectl top.
   resources:
     requests: { cpu: 250m, memory: 1Gi }
-    limits:   { cpu: "2", memory: 3Gi }   # 2 like the default, until kubectl top shows what it needs
+    limits:   { cpu: "2", memory: 3Gi }
+  externalFleetNodePort: 30092
 
-# Azure B2s: 2 vCPU and 4 GiB, shared with k3s itself (about 0.5 GiB) and, for now, the live
-# site's systemd service. ESTIMATES, to be checked with `kubectl top pods` on the first run.
-supernode:
-  resources:
-    requests: { cpu: 250m, memory: 512Mi }
-    limits:   { cpu: "1", memory: 1200Mi }
+networkPolicy:
+  enabled: true
+  externalSites:
+    - 100.115.211.106/32     # the Mac (sites 0 and 1), its Tailscale address
 
+numPartitions: 3
 sites:
-  - name: site0
-    partitionId: 0
-    nodeSelector: { fedfleet.io/cloud: azure }
-  - name: site1
-    partitionId: 1
-    nodeSelector: { fedfleet.io/cloud: azure }
   - name: site2
     partitionId: 2
-    nodeSelector: { fedfleet.io/cloud: azure }
+    nodeSelector: { fedfleet.io/site: site2 }
+    dataClaim: site2-data
+    # Azure B2s: 2 vCPU, 4 GiB, shared with the k3s agent (~0.4 GiB) and the live site's idle
+    # service. Loading the spectrogram cache needs room. ESTIMATE, check with kubectl top.
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits:   { cpu: "2", memory: 2500Mi }
