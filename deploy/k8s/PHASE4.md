@@ -22,3 +22,17 @@ Order (Rohaan runs; each step checked before the next):
 
 Only one site 2 trains at a time: the live site 2 service stays connected to the live SuperLink but
 idle while the cluster runs, and runs go to one federation or the other, never both.
+
+## First hybrid run (30 Nov 2026, k8s-hybrid-a, 3 rounds) - VERIFIED
+
+| Round | Live federation (k3s-joined) | Hybrid on Kubernetes | Round time live / k8s |
+|---|---|---|---|
+| 1 | 0.48025 | 0.48025 | 33.9 / 30.7 s |
+| 2 | 0.4915 | 0.4915 | 18.7 / 19.7 s |
+| 3 | 0.497 | 0.497 | 19.4 / 18.7 s |
+
+3/3 replies every round. Image sha-3246273 (app code identical to main). Pods after the run:
+SuperLink 39m CPU / 202 MiB, site 2 8m / 273 MiB (idle figures, not the training peak).
+Notes: read run folders through the pod (`kubectl exec deploy/fedfleet-superlink -- cat ...`),
+the volume folder is root-only; after registering keys, restart a crash-looping site pod
+(`kubectl delete pod -l fedfleet.io/site=site2`) instead of waiting for its back-off.
