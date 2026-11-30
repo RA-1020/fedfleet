@@ -1,0 +1,46 @@
+# Site 2's training data for the cluster (Phase 4), applied by the admin:
+#   sudo k3s kubectl apply -f deploy/k8s/site2-data.yaml
+# Pod Security "restricted" forbids hostPath volumes, so the data reaches the site 2 pod as a
+# PersistentVolumeClaim bound to this admin-created local volume on the Azure node. The folder is a
+# copy made for the cluster (so nothing the pod could do touches the live site's files):
+#   /srv/fedfleet-site2/data/RML2016.10a_dict.pkl
+#   /srv/fedfleet-site2/data/RML2016.10a_dict.pkl.spectrograms.pt   (cache; must be newer than the .pkl,
+#                                                                     else the site would try to write it)
+#   /srv/fedfleet-site2/backbone.pt
+# owned root:10001 (the image's user), group-readable, mounted read-only.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fedfleet-local
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: fedfleet-site2-data
+spec:
+  capacity: { storage: 5Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: fedfleet-local
+  claimRef: { namespace: fedfleet, name: site2-data }
+  local:
+    path: /srv/fedfleet-site2
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - { key: kubernetes.io/hostname, operator: In, values: [fedfleet-site2] }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: site2-data
+  namespace: fedfleet
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: fedfleet-local
+  volumeName: fedfleet-site2-data
+  resources:
+    requests: { storage: 5Gi }
