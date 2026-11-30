@@ -10,8 +10,10 @@
 #     -f deploy/helm/fedfleet/values-real.yaml
 image:
   repository: ghcr.io/ra-1020/fedfleet
-  # Published by .github/workflows/image.yml from main (check it under the repository's Packages).
-  tag: sha-ceadce1
+  # Published by .github/workflows/image.yml, but only when the app changes (Dockerfile, pyproject,
+  # fedfleet/): 3246273 is the last such commit, so its image carries the current app code. Check a
+  # tag before pinning it (anonymous manifest request, 200 = exists).
+  tag: sha-3246273
   pullPolicy: IfNotPresent
 
 tls:
