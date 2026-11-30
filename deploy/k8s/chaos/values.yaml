@@ -1,0 +1,14 @@
+# Chaos Mesh 2.8.8 on k3s (task 9.1).
+chaosDaemon:
+  runtime: containerd
+  socketPath: /run/k3s/containerd/containerd.sock   # k3s embeds containerd here, not /run/containerd
+# Only the fedfleet namespace: experiments and the pods they may select are limited to it
+# (Chaos Mesh docs, "Install Chaos Mesh using Helm", namespace scope).
+clusterScoped: false
+controllerManager:
+  targetNamespace: fedfleet
+  replicaCount: 1               # default 3; one is enough for a two-node cluster
+dnsServer:
+  targetNamespace: fedfleet
+dashboard:
+  create: false                 # not needed; experiments are applied as YAML
