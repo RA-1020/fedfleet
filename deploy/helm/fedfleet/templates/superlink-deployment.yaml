@@ -22,6 +22,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
         fsGroup: 10001
       containers:
         - name: superlink
