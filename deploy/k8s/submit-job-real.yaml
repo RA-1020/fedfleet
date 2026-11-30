@@ -3,7 +3,8 @@
 # finished:completed. The run config matches the control API's for a plain head-only run, so a
 # run here can be compared round by round with the same run on the live federation.
 #   sudo k3s kubectl -n fedfleet delete job fedfleet-run --ignore-not-found
-#   sed "s/@RUN_NAME@/<name>/; s/@ROUNDS@/3/" deploy/k8s/submit-job-real.yaml | sudo k3s kubectl apply -f -
+#   sed "s/@RUN_NAME@/<name>/; s/@ROUNDS@/3/; s/@RESUME@/false/" deploy/k8s/submit-job-real.yaml | sudo k3s kubectl apply -f -
+# @RESUME@ true continues ~/fedfleet-runs-<name> from its checkpoint (same name; ROUNDS = total).
 #   sudo k3s kubectl -n fedfleet logs -f job/fedfleet-run
 # Needs ConfigMap fedfleet-ca (the CA certificate, public) in the namespace.
 apiVersion: batch/v1
@@ -45,13 +46,14 @@ spec:
                 *[!a-z0-9-]*) echo "RUN_NAME may only hold lower-case letters, digits and hyphens"; exit 1 ;;
               esac
               [ "${#RUN_NAME}" -le 40 ] || { echo "RUN_NAME is longer than 40 characters"; exit 1; }
+              case "$RESUME" in true|false) ;; *) echo "RESUME must be true or false"; exit 1 ;; esac
               echo "run name: $RUN_NAME (metrics in ~/fedfleet-runs-$RUN_NAME on the SuperLink)"
               mkdir -p "$FLWR_HOME"
               printf '[superlink.fedfleet-k8s]\naddress = "fedfleet-superlink:8000"\nroot-certificates = "/ca/ca.pem"\n' > "$FLWR_HOME/config.toml"
               cfg="num-server-rounds=$ROUNDS min-nodes=3 round-timeout=120.0 head-only=true site-eval=false lr=0.001"
               cfg="$cfg data-path='~/fedfleet/data/RML2016.10a_dict.pkl' public-data-path='~/fedfleet/data/radioml_public_test.pt'"
               cfg="$cfg backbone-path='~/fedfleet/backbone.pt' rates-path='~/fedfleet/deploy/rates.toml'"
-              cfg="$cfg compression='none' seed=-1 dp=false secagg=false resume=false"
+              cfg="$cfg compression='none' seed=-1 dp=false secagg=false resume=$RESUME"
               cfg="$cfg metrics-dir='~/fedfleet-runs-$RUN_NAME'"
               out=$(flwr run . fedfleet-k8s --run-config "$cfg" 2>&1) || { echo "$out"; exit 1; }
               echo "$out"
@@ -74,6 +76,7 @@ spec:
             - { name: FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION, value: "1" }
             - { name: RUN_NAME, value: "@RUN_NAME@" }
             - { name: ROUNDS, value: "@ROUNDS@" }
+            - { name: RESUME, value: "@RESUME@" }
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits:   { cpu: "1", memory: 1Gi }

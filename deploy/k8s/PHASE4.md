@@ -16,7 +16,7 @@ Order (Rohaan runs; each step checked before the next):
 4. Render check, then `helm upgrade --install fedfleet deploy/helm/fedfleet -n fedfleet --reset-values -f deploy/helm/fedfleet/values-real.yaml`.
 5. `deploy/k8s/phase4-register.sh` from the Mac (site public keys; ServerApp files on the run volume).
 6. Mac sites to the cluster: `scripts/stop_local.sh; FEDFLEET_SITE_PORT=30092 scripts/run_sites.sh fedfleet-agg 2 3`.
-7. Run: `sed "s/@RUN_NAME@/k8s-hybrid-a/; s/@ROUNDS@/3/" deploy/k8s/submit-job-real.yaml | sudo k3s kubectl apply -f -`,
+7. Run: `sed "s/@RUN_NAME@/k8s-hybrid-a/; s/@ROUNDS@/3/; s/@RESUME@/false/" deploy/k8s/submit-job-real.yaml | sudo k3s kubectl apply -f -`,
    compare with the same run on the live federation (k3s-joined, 30 Nov: 0.48025 / 0.4915 / 0.497).
 8. Back: Mac sites to the live aggregator (`scripts/run_sites.sh fedfleet-agg 2 3`), `scripts/cloud_down.sh`.
 

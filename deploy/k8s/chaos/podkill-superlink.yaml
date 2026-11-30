@@ -1,0 +1,14 @@
+# Kill the SuperLink pod once (task 9.1): the aggregator and the ServerApp of the running run die;
+# the Deployment (strategy Recreate) starts a new pod on the same state and run volumes.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: podkill-superlink
+  namespace: fedfleet
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [fedfleet]
+    labelSelectors:
+      app.kubernetes.io/name: superlink
