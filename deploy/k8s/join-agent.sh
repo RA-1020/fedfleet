@@ -10,8 +10,29 @@ K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as install-server
 SERVER_IP="${1:?usage: join-agent.sh <server Tailscale IP>}"
 sudo test -s /root/k3s-token || { echo "/root/k3s-token missing"; exit 1; }
 TS_IP=$(tailscale ip -4 | head -n1)
+
+# The live site must be healthy before and after, and nothing may hold k3s's agent ports.
+site_ok() { systemctl is-active --quiet fedfleet-site; }
+site_ok || { echo "fedfleet-site is not active; stopping (start it with cloud_up.sh first)"; exit 1; }
+if sudo ss -ltnup | grep -E ':(10250|10010|10248|10249|10256|8472) '; then echo "a k3s port is in use, stopping"; exit 1; fi
+echo "== FORWARD chain before (pod traffic must not hit a REJECT here)"
+sudo iptables -S FORWARD
+
+# The B2s has 2 CPUs and also trains site 2: give the agent half weight before it first starts,
+# as on the server, so training always wins under contention.
+sudo mkdir -p /etc/systemd/system/k3s-agent.service.d
+printf '[Service]\nCPUWeight=50\n' | sudo tee /etc/systemd/system/k3s-agent.service.d/10-fedfleet.conf >/dev/null
+sudo systemctl daemon-reload
+
 curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" K3S_URL="https://${SERVER_IP}:6443" \
   K3S_TOKEN_FILE=/root/k3s-token sh -s - agent \
   --node-ip "$TS_IP" --flannel-iface tailscale0 \
   --node-label fedfleet.io/cloud=azure --node-label fedfleet.io/site=site2 \
   --node-label fedfleet.io/residency=apac
+
+echo "== after join"
+systemctl is-active k3s-agent
+systemctl show k3s-agent -p CPUWeight
+sleep 5
+if ! site_ok; then echo "FAIL: fedfleet-site is not active after the join"; exit 1; fi
+echo "post-join check passed: k3s-agent and fedfleet-site active"
