@@ -7,10 +7,17 @@
     caffeinate -i python3 scripts/e6_run.py lead      --tag a
     python3 scripts/e6_run.py report --tag a          # the comparison table of the three
 
+Overnight, unattended, both patterns: caffeinate -i -s scripts/e6_overnight.sh (see that script).
+
 Each strategy gets the same demand: --requests run requests (default 4), one every --interval s
 (default 600, "steady"), each a plain --rounds-round run (default 3) with all 3 sites, sent through
 the gateway with wait_for_sites, so a request made while the Azure site is down is queued and the
 elasticity controller starts the VM for it.
+
+--pattern spike groups the requests into bursts instead: --burst requests (default 3) --gap s apart
+(default 240, longer than a run plus its start, so runs never overlap), the bursts --interval s
+apart (e.g. --requests 6 --interval 1200: two bursts of three). Bursty demand is where lag should
+pay its cold start once per burst rather than once per request.
 
   always-on  the VM is started first and held (scripts/cloud_up.sh): the static-maximum baseline.
   lag        the VM starts deallocated; the controller starts it when a run is queued and
@@ -21,12 +28,14 @@ elasticity controller starts the VM for it.
 Measured for each request: time from request to run start (from the control API's
 active_run.json), whether that exceeded --deadline s (default 60), rounds and final accuracy.
 For the strategy: VM minutes inside the same window (from --lead s before the first request to
---interval s after the last), from the controller's vm_power events, and their list-price cost.
+--tail s after the last, default 600), from the controller's vm_power events, and their list-price cost.
 Results: logs/e6-<strategy>-<tag>.json; `report` prints the table.
 
 The Mac sites must stay up the whole time (they are not elastic); keep the Mac awake and on the
-same network. The controller's budget is raised to 300 min for the experiment (strategy.json) and
-the strategy files are removed at the end.
+same network. The controller's budget is raised to 360 min a UTC day for the experiment
+(strategy.json; it counts every VM minute of the day, whoever started the VM), and the strategy
+files are removed at the end. If too little of today's budget is left for a lag or lead window,
+the driver deallocates the VM and waits for the next UTC day (05:00 in Pakistan) before starting.
 """
 from __future__ import annotations
 
@@ -48,6 +57,16 @@ RG = os.environ.get("AZ_RESOURCE_GROUP", "fedfleet-rg")
 VM = os.environ.get("AZ_VM", "fedfleet-site2")
 RATE_PER_HOUR = 0.0448                     # B2s list price, deploy/rates.toml
 ELASTIC = "~/fedfleet-elastic"
+BUDGET_MIN = 360                           # the controller's ceiling for strategy.json
+
+
+def request_times(t_first: float, pattern: str, requests: int, interval: float,
+                  burst: int = 3, gap: float = 240) -> list[float]:
+    """Request times: steady = one every interval; spike = bursts of `burst`, `gap` s apart inside
+    a burst, bursts `interval` s apart (burst start to burst start)."""
+    if pattern == "steady":
+        return [round(t_first + i * interval, 3) for i in range(requests)]
+    return [round(t_first + (i // burst) * interval + (i % burst) * gap, 3) for i in range(requests)]
 
 
 def say(msg: str) -> None:
@@ -149,7 +168,7 @@ def experiment(a: argparse.Namespace) -> None:
 
     # Setup: same idle time and budget for all, strategy files from any earlier run removed.
     agg(f"mkdir -p {ELASTIC} && rm -f {ELASTIC}/schedule.json && "
-        f"echo '{json.dumps({'idle_s': a.idle, 'budget_min': 300})}' > {ELASTIC}/strategy.json")
+        f"echo '{json.dumps({'idle_s': a.idle, 'budget_min': BUDGET_MIN})}' > {ELASTIC}/strategy.json")
     if strategy == "always-on":
         say("starting the VM and the sites, held for the whole experiment (cloud_up.sh)")
         sh(["scripts/cloud_up.sh"])
@@ -159,6 +178,7 @@ def experiment(a: argparse.Namespace) -> None:
         if vm_power() != "VM deallocated":
             say("deallocating the Azure VM so the strategy starts cold")
             sh(["az", "vm", "deallocate", "-g", RG, "-n", VM, "--output", "none"])
+        wait_for_budget(a)
         say("restarting the Mac sites (sites 0 and 1)")
         sh(["scripts/run_sites.sh", AGG, "2", "3"])
         need = 2
@@ -172,10 +192,10 @@ def experiment(a: argparse.Namespace) -> None:
     say(f"{n} sites online; VM: {vm_power()}")
 
     t_first = time.time() + a.first
-    times = [round(t_first + i * a.interval, 3) for i in range(a.requests)]
+    times = request_times(t_first, a.pattern, a.requests, a.interval, a.burst, a.gap)
     if strategy == "lead":
         agg(f"echo '{json.dumps({'lead_s': a.lead, 'at': times})}' > {ELASTIC}/schedule.json")
-    window = (times[0] - a.lead, times[-1] + a.interval)
+    window = (times[0] - a.lead, times[-1] + a.tail)
     say(f"first request at {time.strftime('%H:%M:%S', time.localtime(times[0]))}, window ends "
         f"{time.strftime('%H:%M:%S', time.localtime(window[1]))}")
 
@@ -208,7 +228,9 @@ def experiment(a: argparse.Namespace) -> None:
             r["wait_s"] = round(i["started"] - r["t_request"], 1)
             r["missed_deadline"] = r["wait_s"] > a.deadline
     minutes = vm_minutes(events, *window)
-    result = {"strategy": strategy, "tag": tag, "interval_s": a.interval, "rounds": a.rounds,
+    result = {"strategy": strategy, "tag": tag, "pattern": a.pattern,
+              "burst": a.burst if a.pattern == "spike" else 1, "gap_s": a.gap if a.pattern == "spike" else 0,
+              "tail_s": a.tail, "interval_s": a.interval, "rounds": a.rounds,
               "idle_s": a.idle, "lead_s": a.lead if strategy == "lead" else 0, "deadline_s": a.deadline,
               "window": [round(window[0], 3), round(window[1], 3)],
               "window_min": round((window[1] - window[0]) / 60, 2), "vm_minutes": minutes,
@@ -222,13 +244,38 @@ def experiment(a: argparse.Namespace) -> None:
         say("the VM is still up and held; next strategy deallocates it, or run scripts/cloud_down.sh")
 
 
+def window_minutes(a: argparse.Namespace) -> float:
+    times = request_times(0.0, a.pattern, a.requests, a.interval, a.burst, a.gap)
+    return (a.lead + times[-1] + a.tail) / 60
+
+
+def wait_for_budget(a: argparse.Namespace) -> None:
+    """Lag and lead need the controller to start the VM, which it does only while today's VM
+    minutes (UTC day) are under the budget. If the window would not fit, wait for the next day."""
+    out = agg(f"cat {ELASTIC}/state.json", check=False)
+    try:
+        spent = float(json.loads(out).get("vm_minutes_today", 0.0))
+    except (json.JSONDecodeError, ValueError, AttributeError):
+        say("could not read the controller's state; carrying on without the budget check")
+        return
+    need = window_minutes(a) + 30
+    if BUDGET_MIN - spent >= need:
+        say(f"budget: {spent:.0f} of {BUDGET_MIN} VM minutes used today (UTC), {need:.0f} needed")
+        return
+    now = time.time()
+    next_day = (int(now) // 86400 + 1) * 86400 + 120
+    say(f"budget: {spent:.0f} of {BUDGET_MIN} VM minutes used today (UTC), {need:.0f} needed; "
+        f"waiting until {time.strftime('%H:%M', time.localtime(next_day))} (next UTC day)")
+    time.sleep(max(0.0, next_day - now))
+
+
 def print_table(results: list[dict]) -> None:
-    print(f"\n{'strategy':10s} {'VM min':>7s} {'of window':>9s} {'cost $':>8s} {'waits (s)':28s} {'missed':>6s} {'rounds':>7s}")
+    print(f"\n{'strategy':10s} {'pattern':8s} {'VM min':>7s} {'of window':>9s} {'cost $':>8s} {'waits (s)':28s} {'missed':>6s} {'rounds':>7s}")
     for r in results:
         waits = [q.get("wait_s") for q in r["requests"]]
         missed = sum(1 for q in r["requests"] if q.get("missed_deadline"))
         rounds = "/".join(str(q.get("rounds", 0)) for q in r["requests"])
-        print(f"{r['strategy']:10s} {r['vm_minutes']:7.1f} {r['window_min']:9.1f} {r['vm_cost_usd']:8.4f} "
+        print(f"{r['strategy']:10s} {r.get('pattern', 'steady'):8s} {r['vm_minutes']:7.1f} {r['window_min']:9.1f} {r['vm_cost_usd']:8.4f} "
               f"{' '.join('-' if w is None else f'{w:.0f}' for w in waits):28s} {missed:6d} {rounds:>7s}")
     print()
 
@@ -255,11 +302,21 @@ def main() -> None:
     p.add_argument("--lead", type=int, default=120)
     p.add_argument("--deadline", type=int, default=60)
     p.add_argument("--first", type=int, default=180, help="seconds from setup to the first request")
+    p.add_argument("--pattern", choices=["steady", "spike"], default="steady")
+    p.add_argument("--burst", type=int, default=3, help="spike: requests per burst")
+    p.add_argument("--gap", type=int, default=240, help="spike: seconds between requests in a burst")
+    p.add_argument("--tail", type=int, default=600, help="seconds after the last request in the window")
     a = p.parse_args()
     if not a.tag.replace("-", "").isalnum() or a.tag != a.tag.lower() or len(a.tag) > 8:
         raise SystemExit("--tag: up to 8 lower-case letters, digits or hyphens")
     if not (1 <= a.requests <= 10 and 120 <= a.interval <= 3600 and 1 <= a.rounds <= 10):
         raise SystemExit("--requests 1-10, --interval 120-3600, --rounds 1-10")
+    if not 120 <= a.tail <= 3600:
+        raise SystemExit("--tail 120-3600")
+    if a.pattern == "spike" and not (2 <= a.burst <= a.requests and 180 <= a.gap
+                                     and (a.burst - 1) * a.gap < a.interval):
+        raise SystemExit("spike: --burst 2..requests, --gap >= 180, and a burst must end before the next "
+                         "starts ((burst-1)*gap < interval)")
     (report if a.strategy == "report" else experiment)(a)
 
 
