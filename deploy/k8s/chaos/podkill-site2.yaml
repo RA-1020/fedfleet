@@ -1,0 +1,14 @@
+# Kill site 2's SuperNode pod once (task 9.1). Its Deployment starts a new one at once.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: podkill-site2
+  namespace: fedfleet
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [fedfleet]
+    labelSelectors:
+      app.kubernetes.io/name: supernode
+      fedfleet.io/site: site2
