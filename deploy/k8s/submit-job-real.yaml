@@ -30,7 +30,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: flwr-run
-          image: ghcr.io/ra-1020/fedfleet:sha-ceadce1
+          image: ghcr.io/ra-1020/fedfleet:sha-3246273
           imagePullPolicy: IfNotPresent
           workingDir: /app
           command: ["sh", "-c"]
