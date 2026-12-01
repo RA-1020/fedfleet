@@ -157,7 +157,7 @@ def stop_new_processes(before: set[int]) -> None:
         for pid in pids:
             try:
                 os.kill(pid, sig)
-            except ProcessLookupError:
+            except OSError:
                 pass
         deadline = time.time() + wait
         while pids and time.time() < deadline:
@@ -297,17 +297,26 @@ def step(n: int, a: argparse.Namespace) -> dict:
             sampler.stop.set()
             sampler.join(5)
             result["peak"] = {k: round(v, 1) for k, v in sampler.peak.items()}
+        # macOS answers EPERM (not ESRCH) for a group that has only zombies left, so any OSError
+        # here means there is nothing left to stop in that group.
         for p in procs:
             try:
                 os.killpg(p.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            except OSError:
                 pass
-        time.sleep(2)
+        deadline = time.time() + 10
+        while time.time() < deadline and any(p.poll() is None for p in procs):
+            time.sleep(0.5)
         for p in procs:
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
             try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                say(f"!! process {p.pid} did not stop")
         if a.keep:
             result["work"] = str(work)
         else:
