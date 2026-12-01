@@ -174,7 +174,10 @@ def step_sim(n: int, a: argparse.Namespace) -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"loadgen-sim-{n}-"))
     env = dict(os.environ, FLWR_HOME=str(work / "flwr"), FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION="1")
     (work / "flwr").mkdir()
-    (work / "flwr" / "config.toml").write_text(f"[superlink.sim]\noptions.num-supernodes = {n}\n")
+    sim_cfg = f"[superlink.sim]\noptions.num-supernodes = {n}\n"
+    if a.sim_cpus:
+        sim_cfg += f"options.backend.client-resources.num-cpus = {a.sim_cpus}\n"
+    (work / "flwr" / "config.toml").write_text(sim_cfg)
     before = set(process_table())
     result: dict = {"clients": n, "rounds_requested": a.rounds, "engine": "sim"}
     sampler = MachineSampler(a.sample_interval)
@@ -182,7 +185,7 @@ def step_sim(n: int, a: argparse.Namespace) -> dict:
     t0 = time.time()
     try:
         cfg = (f"num-server-rounds={a.rounds} min-nodes={n} round-timeout={a.round_timeout} "
-               f"metrics-dir='{work / 'runs'}' data-path='{a.data_path}' backbone-path='{a.backbone_path}'")
+               f"metrics-dir='{work / 'runs'}' data-path='{a.data_path}' backbone-path='{a.backbone_path}' {a.extra}").strip()
         out = subprocess.run(["flwr", "run", ".", "sim", "--run-config", cfg, "--stream"], env=env, cwd=ROOT,
                              capture_output=True, text=True, timeout=a.run_timeout)
         (work / "flwr-run.log").write_text(out.stdout + out.stderr)
@@ -261,7 +264,7 @@ def step(n: int, a: argparse.Namespace) -> dict:
         say(f"   {n} sites online after {result['online_seconds']} s")
 
         cfg = (f"num-server-rounds={a.rounds} min-nodes={n} round-timeout={a.round_timeout} "
-               f"metrics-dir='{work / 'runs'}' data-path='{a.data_path}' backbone-path='{a.backbone_path}'")
+               f"metrics-dir='{work / 'runs'}' data-path='{a.data_path}' backbone-path='{a.backbone_path}' {a.extra}").strip()
         out = flwr(env, "run", ".", "loadgen", "--run-config", cfg)
         run_id = next((w for line in out.splitlines() if "Successfully started run" in line
                        for w in line.split() if w.isdigit()), None)
@@ -327,14 +330,15 @@ def step(n: int, a: argparse.Namespace) -> dict:
 def table(results: list[dict]) -> None:
     if results and results[0].get("engine") == "sim":
         print(f"\n{'sites':>5} {'run s':>7} {'round s (each)':28s} {'replies':>15} {'up KB/round':>11} "
-              f"{'MB over base':>12}  status")
+              f"{'MB over base':>12}  accuracy by round  status")
         for r in results:
             rounds = r.get("rounds", [])
             secs = " ".join(f"{x['train_round_seconds']:.1f}" for x in rounds) or "-"
             rep = " ".join(f"{x['nodes_replied']}" for x in rounds) or "-"
             up = (sum(x["bytes_up"] or 0 for x in rounds) / len(rounds) / 1024) if rounds else 0
+            acc = " ".join(f"{x['global_acc']:.5g}" for x in rounds if x.get("global_acc") is not None) or "-"
             print(f"{r['clients']:>5} {r.get('run_seconds', 0):>7} {secs:28s} {rep:>15} {up:>11.1f} "
-                  f"{r.get('peak', {}).get('machine_mb_over_base', 0):>12.0f}  {r.get('run_status', '')}")
+                  f"{r.get('peak', {}).get('machine_mb_over_base', 0):>12.0f}  {acc}  {r.get('run_status', '')}")
         return
     print(f"\n{'sites':>5} {'online s':>8} {'round s (each)':28s} {'replies':>9} {'up KB/round':>11} "
           f"{'agg MB':>7} {'agg CPU%':>8} {'sites MB':>9} {'MB/site':>8}  status")
@@ -359,6 +363,8 @@ def main() -> None:
     p.add_argument("--tag", default="a")
     p.add_argument("--data-path", default="", help="empty = synthetic data")
     p.add_argument("--backbone-path", default="", help="empty = seeded random backbone")
+    p.add_argument("--extra", default="", help="more run config, e.g. \"lr=0.0005 head-only=false\"")
+    p.add_argument("--sim-cpus", type=int, default=0, help="sim: CPUs per virtual site (fewer sites at once, less memory)")
     p.add_argument("--round-timeout", type=float, default=600.0)
     p.add_argument("--run-timeout", type=float, default=3600.0)
     p.add_argument("--online-timeout", type=float, default=300.0)
@@ -369,6 +375,11 @@ def main() -> None:
     p.add_argument("--sample-interval", type=float, default=1.0)
     p.add_argument("--keep", action="store_true", help="keep each step's folder (logs) for inspection")
     a = p.parse_args()
+    a.data_path = os.path.expanduser(a.data_path) if a.data_path else ""
+    a.backbone_path = os.path.expanduser(a.backbone_path) if a.backbone_path else ""
+    for path in (a.data_path, a.backbone_path):
+        if path and not os.path.exists(path):
+            sys.exit(f"not found: {path}")
     out = ROOT / "logs" / f"loadgen-{a.tag}.json"
 
     if a.command == "report":
@@ -385,7 +396,8 @@ def main() -> None:
     out.parent.mkdir(exist_ok=True)
     mem = total_mem_mb()
     doc = {"tag": a.tag, "engine": a.engine, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "host_mem_mb": round(mem),
-           "cpus": os.cpu_count(), "rounds": a.rounds, "data": a.data_path or "synthetic", "steps": []}
+           "cpus": os.cpu_count(), "rounds": a.rounds, "data": a.data_path or "synthetic",
+           "backbone": a.backbone_path or "seeded random", "extra": a.extra, "sim_cpus": a.sim_cpus, "steps": []}
     per_site = None
     for n in counts:
         if a.engine == "processes" and per_site and per_site * n > a.mem_limit * mem:
