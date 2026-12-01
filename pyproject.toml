@@ -14,6 +14,9 @@ dependencies = [
     "numpy>=1.26",
 ]
 
+[project.optional-dependencies]
+analysis = ["matplotlib>=3.8"]   # scripts/plots.py (task 14.7)
+
 [tool.hatch.build.targets.wheel]
 packages = ["fedfleet"]
 

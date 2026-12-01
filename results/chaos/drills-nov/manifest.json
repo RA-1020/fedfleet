@@ -1,0 +1,19 @@
+{
+  "kind": "chaos",
+  "tag": "drills-nov",
+  "added_utc": "2026-12-01T18:03:25Z",
+  "git": {
+    "commit": "02a59ef",
+    "uncommitted_changes": false
+  },
+  "params": {},
+  "source": "project notes (see the file's note)",
+  "note": "Recovery timings of the chaos drills, 23-30 Nov 2026, transcribed from the project notes",
+  "files": [
+    {
+      "name": "chaos-drills.json",
+      "bytes": 2309,
+      "sha256": "360eef22d0057de9faeeac196eb43f9cab9731d089b2cb6abc7f78158c03b62a"
+    }
+  ]
+}

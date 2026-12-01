@@ -7,7 +7,7 @@ root=$(cd "$here/../.." && pwd)
 out=${1:-/tmp/fedfleet-report.zip}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp "$here/function_app.py" "$here/fedfleet_report.py" "$here/host.json" "$here/requirements.txt" "$here/.funcignore" "$stage/"
+cp "$here/function_app.py" "$here/fedfleet_report.py" "$here/report_sign.py" "$here/report_pdf.py" "$here/host.json" "$here/requirements.txt" "$here/.funcignore" "$stage/"
 cp "$root/fedfleet/cost.py" "$stage/fedfleet_cost.py"
 cp "$root/deploy/rates.toml" "$stage/rates.toml"
 rm -f "$out"

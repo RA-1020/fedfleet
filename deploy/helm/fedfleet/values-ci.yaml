@@ -1,0 +1,17 @@
+# CI only (task 15.2): single-node kind, small requests, image loaded into kind.
+image: { repository: fedfleet, tag: ci, pullPolicy: Never }
+superlink:
+  nodeSelector: { fedfleet.io/role: null }   # null deletes the default key; {} would keep it
+  persistence: { size: 1Gi, storageClass: standard }
+  runs: { size: 1Gi, storageClass: standard }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "2", memory: 1Gi }
+supernode:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1500Mi }
+sites:
+  - { name: site0, partitionId: 0, nodeSelector: {} }
+  - { name: site1, partitionId: 1, nodeSelector: {} }
+  - { name: site2, partitionId: 2, nodeSelector: {} }

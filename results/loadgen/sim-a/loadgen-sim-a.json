@@ -1,0 +1,128 @@
+{
+  "tag": "sim-a",
+  "engine": "sim",
+  "started": "2026-12-01T17:07:52+0500",
+  "host_mem_mb": 16384,
+  "cpus": 8,
+  "rounds": 3,
+  "data": "synthetic",
+  "steps": [
+    {
+      "clients": 10,
+      "rounds_requested": 3,
+      "engine": "sim",
+      "run_status": "finished",
+      "run_seconds": 27.3,
+      "peak": {
+        "machine_mb_over_base": 3475.1
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "train_round_seconds": 12.064,
+          "nodes_asked": 10,
+          "nodes_replied": 10,
+          "bytes_up": 282480,
+          "bytes_down": 282480,
+          "global_acc": 0.1303030303030303
+        },
+        {
+          "round": 2,
+          "train_round_seconds": 0.627,
+          "nodes_asked": 10,
+          "nodes_replied": 10,
+          "bytes_up": 282480,
+          "bytes_down": 282480,
+          "global_acc": 0.12727272727272726
+        },
+        {
+          "round": 3,
+          "train_round_seconds": 0.518,
+          "nodes_asked": 10,
+          "nodes_replied": 10,
+          "bytes_up": 282480,
+          "bytes_down": 282480,
+          "global_acc": 0.1787878787878788
+        }
+      ]
+    },
+    {
+      "clients": 30,
+      "rounds_requested": 3,
+      "engine": "sim",
+      "run_status": "finished",
+      "run_seconds": 22.5,
+      "peak": {
+        "machine_mb_over_base": 4837.9
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "train_round_seconds": 6.88,
+          "nodes_asked": 30,
+          "nodes_replied": 30,
+          "bytes_up": 847440,
+          "bytes_down": 847440,
+          "global_acc": 0.12121212121212122
+        },
+        {
+          "round": 2,
+          "train_round_seconds": 1.875,
+          "nodes_asked": 30,
+          "nodes_replied": 30,
+          "bytes_up": 847440,
+          "bytes_down": 847440,
+          "global_acc": 0.12424242424242424
+        },
+        {
+          "round": 3,
+          "train_round_seconds": 1.67,
+          "nodes_asked": 30,
+          "nodes_replied": 30,
+          "bytes_up": 847440,
+          "bytes_down": 847440,
+          "global_acc": 0.1303030303030303
+        }
+      ]
+    },
+    {
+      "clients": 100,
+      "rounds_requested": 3,
+      "engine": "sim",
+      "run_status": "finished",
+      "run_seconds": 25.2,
+      "peak": {
+        "machine_mb_over_base": 4648.4
+      },
+      "rounds": [
+        {
+          "round": 1,
+          "train_round_seconds": 7.082,
+          "nodes_asked": 100,
+          "nodes_replied": 100,
+          "bytes_up": 2824800,
+          "bytes_down": 2824800,
+          "global_acc": 0.10606060606060606
+        },
+        {
+          "round": 2,
+          "train_round_seconds": 1.856,
+          "nodes_asked": 100,
+          "nodes_replied": 100,
+          "bytes_up": 2824800,
+          "bytes_down": 2824800,
+          "global_acc": 0.11515151515151516
+        },
+        {
+          "round": 3,
+          "train_round_seconds": 1.588,
+          "nodes_asked": 100,
+          "nodes_replied": 100,
+          "bytes_up": 2824800,
+          "bytes_down": 2824800,
+          "global_acc": 0.11818181818181818
+        }
+      ]
+    }
+  ]
+}

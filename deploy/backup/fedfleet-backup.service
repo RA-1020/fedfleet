@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 User=ubuntu
-ExecStart=/usr/bin/python3 /home/ubuntu/fedfleet/deploy/backup/blob_backup.py --sas-file /home/ubuntu/.fedfleet-blob-sas
+ExecStart=/usr/bin/python3 /home/ubuntu/fedfleet/deploy/backup/blob_backup.py --sas-file /home/ubuntu/.fedfleet-blob-sas --webhook-file /home/ubuntu/.fedfleet-report-webhook
 Restart=always
 RestartSec=30
 
