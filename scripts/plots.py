@@ -194,6 +194,11 @@ def plot_scaling(store: Path = STORE, out: Path = OUT) -> Path | None:
         ax.minorticks_off()
         ax.grid(alpha=0.3)
     axes[0].legend(frameon=False, fontsize=7)
+    # Keep at least 0.1 of accuracy on the axis, so a 1-point difference does not fill the panel.
+    lo, hi = axes[2].get_ylim()
+    if hi - lo < 0.1:
+        mid = (lo + hi) / 2
+        axes[2].set_ylim(mid - 0.05, mid + 0.05)
     fig.tight_layout()
     path = _save(fig, "scaling.svg", out)
     plt.close(fig)
