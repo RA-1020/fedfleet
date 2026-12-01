@@ -6,12 +6,15 @@
 # because findings are matched by a hash of the secret, not by line number.
 # A new false positive: run the scan below, check the finding really is harmless, set
 # "is_secret": false on it in .secrets.baseline, and commit the baseline.
+# Skipped on purpose: SHA-256 lines in results manifests (file fingerprints) and the report
+# signing PUBLIC key (deploy/azure_function/report_signing.pub), which is meant to be published.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 cp .secrets.baseline "$tmp"
 detect-secrets scan --exclude-files '(^|/)(\.git|node_modules|\.venv)/' \
   --exclude-files '\.secrets\.baseline$' \
+  --exclude-files 'deploy/azure_function/report_signing\.pub$' \
   --exclude-lines '"sha256": "[0-9a-f]{64}"' --baseline "$tmp" > /dev/null
 python3 - "$tmp" <<'PY'
 import json, sys
