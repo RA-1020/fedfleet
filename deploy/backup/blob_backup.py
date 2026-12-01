@@ -8,6 +8,12 @@ only files whose size or modification time changed since their last successful u
 idle aggregator makes no requests at all. The blob name is the file's path under the home
 folder, e.g. fedfleet-runs-crash/latest_checkpoint.pt or fedfleet-state-backup/state.db.
 
+With --webhook-file, every upload of a rounds.jsonl is followed by a POST to the report
+function's round-complete webhook (task 12.2), which signs and stores that run's report. The
+webhook file holds one line, https://<app>/api/round-complete?code=<function key>; it is a secret
+like the SAS file, and neither is ever printed. A failed webhook call is logged and not retried:
+the next round's upload calls it again.
+
 The SAS file holds one line: the container URL with a SAS token, from the Azure portal
 (container > Shared access tokens, permissions Create and Write, HTTPS only). It is a secret:
 keep it chmod 600 on the VM, never in git, never in logs. This program never prints it.
@@ -80,7 +86,41 @@ def put_blob(base: str, sas: str, name: str, data: bytes, timeout: float) -> int
         return r.status
 
 
-def run_once(base: str, sas: str, state: dict, home: Path, timeout: float) -> int:
+def read_webhook(path: str | None) -> str | None:
+    if not path:
+        return None
+    f = Path(path).expanduser()
+    if not f.exists():
+        log(f"no webhook file at {f}; backing up without the report webhook")   # never stop the backup for this
+        return None
+    url = f.read_text().strip()
+    if not url.startswith("https://") or "/api/round-complete" not in url:
+        sys.exit("webhook file must hold one https URL ending in /api/round-complete?code=...")
+    return url
+
+
+def run_folder(name: str) -> str | None:
+    """The report's run name for a rounds.jsonl blob (its folder), or None for other files."""
+    if not name.endswith("/rounds.jsonl"):
+        return None
+    return name[: -len("/rounds.jsonl")] or None
+
+
+def call_webhook(url: str, run: str, timeout: float = 60.0) -> str:
+    """POST round-complete for one run; returns a short status for the log (never the URL)."""
+    sep = "&" if "?" in url else "?"
+    req = urllib.request.Request(f"{url}{sep}run={urllib.parse.quote(run, safe='/')}", data=b"", method="POST",
+                                 headers={"User-Agent": "fedfleet-backup"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}"
+    except (urllib.error.URLError, OSError, TimeoutError) as e:
+        return type(e).__name__
+
+
+def run_once(base: str, sas: str, state: dict, home: Path, timeout: float, webhook: str | None = None) -> int:
     uploaded = 0
     for path in candidates(home):
         try:
@@ -106,6 +146,9 @@ def run_once(base: str, sas: str, state: dict, home: Path, timeout: float) -> in
         state[key] = sig
         uploaded += 1
         log(f"uploaded {name} ({len(data):,} B, HTTP {status})")
+        run = run_folder(name)
+        if webhook and run:
+            log(f"report webhook {run}: {call_webhook(webhook, run, timeout)}")
     return uploaded
 
 
@@ -116,15 +159,18 @@ def main() -> None:
     p.add_argument("--interval", type=float, default=15.0)
     p.add_argument("--timeout", type=float, default=60.0)
     p.add_argument("--once", action="store_true", help="one pass, then exit")
+    p.add_argument("--webhook-file", help="file with the report function's round-complete URL (task 12.2)")
     a = p.parse_args()
     base, sas = read_sas(a.sas_file)
+    webhook = read_webhook(a.webhook_file)
     home = Path.home()
     state_path = Path(a.state).expanduser()
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
     log(f"backing up to {urllib.parse.urlsplit(base).netloc}{urllib.parse.urlsplit(base).path}, "
-        f"every {a.interval:g} s, {len(state)} files already uploaded")
+        f"every {a.interval:g} s, {len(state)} files already uploaded"
+        + (", report webhook on" if webhook else ""))
     while True:
-        if run_once(base, sas, state, home, a.timeout):
+        if run_once(base, sas, state, home, a.timeout, webhook):
             tmp = state_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(state))
             os.replace(tmp, state_path)

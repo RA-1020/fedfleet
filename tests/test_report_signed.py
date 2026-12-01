@@ -75,6 +75,8 @@ def test_round_complete_webhook(monkeypatch):
     assert rs.verify(env, rs.public_hex(rs.private_key(SEED)))[0]
     assert env["report"]["pdf_sha256"] == hashlib.sha256(puts["e6-lead-b-1/report.pdf"]).hexdigest()
     assert call("../etc").status_code == 400
+    assert call("fedfleet-runs/a/../b").status_code == 400
+    assert call("fedfleet-runs/e6-lead-b-1").status_code == 200        # nested run folders are allowed
     monkeypatch.delenv("REPORT_SIGNING_KEY")
     assert call("e6-lead-b-1").status_code == 500
 
