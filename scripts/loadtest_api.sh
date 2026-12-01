@@ -64,7 +64,8 @@ echo "== afterwards"
 curl -s -o /dev/null -w '   /healthz %{http_code}\n' http://127.0.0.1:8088/healthz
 systemctl is-active fedfleet-control-api fedfleet-superlink | paste -sd ' ' | sed 's/^/   control-api, superlink: /'
 echo "   peak run queue (r) and lowest idle CPU (id) during the test:"
-awk 'NR > 2 { if ($1 > r) r = $1; if (id == "" || $15 < id) id = $15 } END { print "   r=" r ", id=" id "%" }' "$OUT/vmstat.log"
+# vmstat repeats its header lines; only rows that start with a number are samples
+awk '$1 ~ /^[0-9]+$/ { if ($1 + 0 > r + 0) r = $1; if (id == "" || $15 + 0 < id + 0) id = $15 } END { print "   r=" r ", id=" id "%" }' "$OUT/vmstat.log"
 echo "   control API memory, first and highest (KB):"
 awk 'NR == 1 { f = $2 } { if ($2 > m) m = $2 } END { print "   " f " -> " m }' "$OUT/api_rss_kb.log"
 echo "   results: $OUT (k6 exit $status)"
