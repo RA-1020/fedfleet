@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fedfleet.cost import load_rates, round_cost, run_costs  # noqa: E402
+from fedfleet.cost import load_rates, report_cost, round_cost, run_costs  # noqa: E402
 
 RATES = load_rates(Path(__file__).resolve().parent.parent / "deploy" / "rates.toml")
 
@@ -72,6 +72,27 @@ def test_site_upload_size_used_for_egress():
            "sites": [site(2, 1.0, 1.0)]}
     egress = lambda r: round_cost(r, RATES)["customer_egress_usd"]
     assert egress(old) > 0 and math.isclose(egress(row), egress(old) * 3217 / 28248)
+
+
+def test_storage_per_round_by_hand():
+    """2 writes at $0.055 per 10k + (28,248 + 1,024) bytes for a month at $0.02 per GB."""
+    c = round_cost(ROWS[1], RATES, wall_seconds=35.9087)
+    want = 2 * 0.055 / 10_000 + (28248 + 1024) / 1e9 * 0.02 * 1.0
+    assert math.isclose(c["provider_storage_usd"], want)
+    assert math.isclose(c["provider_usd"], c["provider_compute_usd"] + c["provider_egress_usd"] + want)
+    assert math.isclose(c["total_usd"], c["provider_usd"] + c["customer_usd"])
+
+
+def test_rate_card_without_storage_costs_nothing_extra():
+    rates = {k: v for k, v in RATES.items() if k not in ("storage", "report")}
+    c = round_cost(ROWS[1], rates, wall_seconds=10.0)
+    assert c["provider_storage_usd"] == 0.0
+    assert report_cost(rates) == 0.0
+
+
+def test_report_cost_per_call():
+    assert math.isclose(report_cost(RATES), 0.5 * 3.49 * 0.000037 + 0.0000004)
+    assert math.isclose(report_cost(RATES, seconds=4.0), 0.5 * 4.0 * 0.000037 + 0.0000004)
 
 
 if __name__ == "__main__":

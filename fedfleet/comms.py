@@ -346,7 +346,8 @@ class CommsFedAvg(Strategy):
             wall = None if self._last_ts is None else now - self._last_ts
             c = round_cost(self._row, self.rates, wall)
             self._row["cost"] = {k: c[k] for k in (
-                "wall_seconds", "provider_usd", "customer_usd", "customer_busy_usd", "total_usd")}
+                "wall_seconds", "provider_usd", "provider_storage_usd", "customer_usd", "customer_busy_usd",
+                "total_usd")}
         self._last_ts = now
         with self.metrics_file.open("a") as f:
             f.write(json.dumps(self._row) + "\n")

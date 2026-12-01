@@ -7,6 +7,10 @@ attribution. This module turns one row of rounds.jsonl into money with a rate ca
   Provider (runs the aggregator):
     aggregator   = round wall time x the aggregator VM's hourly rate
     egress down  = bytes sent to the sites x the aggregator's egress rate
+    storage      = the off-site backup of the round (task 10.6): the bytes the round adds to
+                   Blob storage (its checkpoint, about the size of one exchanged update, plus
+                   its log line) x the storage price x the months they are kept, plus the
+                   write operations the backup makes for the round
   Customer (owns the sites):
     site compute = round wall time x each asked site's hourly rate (a VM is billed while it
                    waits, so occupancy, not busy time, is what the bill sees)
@@ -15,6 +19,10 @@ attribution. This module turns one row of rounds.jsonl into money with a rate ca
 The round wall time is the time from the previous row to this one (training, aggregation,
 global evaluation and checkpoint), so the rounds of a run add up to the run. Busy time
 (setup + training) is reported beside it, as the share a perfectly elastic site would pay.
+
+Not per round, so kept apart: the report function's cost per call (report_cost), and the
+fixed monthly costs (disks, addresses, the state backups every 5 minutes), which D2 reports
+as fixed costs.
 
 Prices are list prices, before free tiers and credits: the Oracle aggregator is an Always
 Free shape and the first 100 GB of Azure egress each month is free, so the bill can be
@@ -38,6 +46,26 @@ def load_rates(path: str | Path) -> dict:
                                + agg.get("memory_gb", 0) * agg.get("usd_per_gb_hour", 0))
     rates["aggregator"] = agg
     return rates
+
+
+def storage_cost(row: dict, rates: dict) -> float:
+    """Backup storage attributed to one round; 0 without a [storage] section in the rate card."""
+    st = rates.get("storage")
+    if not st:
+        return 0.0
+    stored = (row.get("checkpoint_bytes") or row.get("bytes_per_update") or 0) + st.get("row_bytes", 0)
+    data = stored / GB * st.get("usd_per_gb_month", 0.0) * st.get("retention_months", 1.0)
+    writes = st.get("writes_per_round", 0) * st.get("usd_per_10k_writes", 0.0) / 10_000
+    return data + writes
+
+
+def report_cost(rates: dict, seconds: float | None = None) -> float:
+    """List price of one call to the report function (memory x run time + the call itself)."""
+    rp = rates.get("report")
+    if not rp:
+        return 0.0
+    secs = rp.get("seconds_per_report", 0.0) if seconds is None else seconds
+    return rp.get("memory_gb", 0.0) * secs * rp.get("usd_per_gb_second", 0.0) + rp.get("usd_per_execution", 0.0)
 
 
 def _site_rate(rates: dict, site) -> dict:
@@ -84,16 +112,20 @@ def round_cost(row: dict, rates: dict, wall_seconds: float | None = None,
                               "compute_usd": compute, "busy_usd": 0.0, "egress_usd": 0.0})
     provider_compute = wall * agg["usd_per_hour"] / 3600
     provider_egress = row.get("bytes_down", 0) * agg.get("egress_usd_per_gb", 0.0) / GB
+    provider_storage = storage_cost(row, rates)
+    provider = provider_compute + provider_egress + provider_storage
+    customer = customer_compute + customer_egress
     return {
         "wall_seconds": round(wall, 3),
-        "provider_usd": provider_compute + provider_egress,
+        "provider_usd": provider,
         "provider_compute_usd": provider_compute,
         "provider_egress_usd": provider_egress,
-        "customer_usd": customer_compute + customer_egress,
+        "provider_storage_usd": provider_storage,
+        "customer_usd": customer,
         "customer_compute_usd": customer_compute,
         "customer_busy_usd": busy_total,
         "customer_egress_usd": customer_egress,
-        "total_usd": provider_compute + provider_egress + customer_compute + customer_egress,
+        "total_usd": provider + customer,
         "sites": sites_out,
         "basis": "list prices before free tiers and credits",
     }
