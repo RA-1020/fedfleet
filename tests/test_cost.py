@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fedfleet.cost import load_rates, report_cost, round_cost, run_costs  # noqa: E402
+from fedfleet.cost import load_rates, network_by_tier, report_cost, round_cost, run_costs  # noqa: E402
 
 RATES = load_rates(Path(__file__).resolve().parent.parent / "deploy" / "rates.toml")
 
@@ -93,6 +93,22 @@ def test_rate_card_without_storage_costs_nothing_extra():
 def test_report_cost_per_call():
     assert math.isclose(report_cost(RATES), 0.5 * 3.49 * 0.000037 + 0.0000004)
     assert math.isclose(report_cost(RATES, seconds=4.0), 0.5 * 4.0 * 0.000037 + 0.0000004)
+
+
+def test_network_by_tier_splits_free_and_billed():
+    rates = {**RATES, "sites": {**RATES["sites"], "2": {**RATES["sites"]["2"], "egress_free_gb_per_month": 50e-6}}}
+    out = {(n["month"], n["payer"]): n for n in network_by_tier(ROWS, rates)}
+    assert set(p for _, p in out) == {"aggregator", "site 0", "site 1", "site 2"}
+    s2 = out[("2026-11", "site 2")]                     # 3 rounds x 28,248 B = 84,744 B
+    assert s2["bytes"] == 3 * 28248
+    assert math.isclose(s2["free_gb"], 50e-6) and math.isclose(s2["billed_gb"], 84744e-9 - 50e-6)
+    assert math.isclose(s2["billed_usd"], s2["billed_gb"] * 0.12)
+    assert math.isclose(s2["list_usd"], 84744e-9 * 0.12)
+    assert out[("2026-11", "aggregator")]["billed_usd"] == 0.0
+
+
+def test_network_by_tier_real_allowance_bills_nothing():
+    assert all(n["billed_usd"] == 0.0 for n in network_by_tier(ROWS, RATES))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from fedfleet.cost import load_rates, run_costs  # noqa: E402
+from fedfleet.cost import load_rates, network_by_tier, run_costs  # noqa: E402
 
 
 def main() -> None:
@@ -48,6 +48,13 @@ def main() -> None:
               f"{usd(tot['customer_busy_usd'])} {usd(tot['total_usd'])}")
         print(f"{'mean':>5} {tot['wall_seconds'] / n:>7.1f} {'':>5} {usd(tot['provider_usd'] / n)} "
               f"{usd(tot['customer_usd'] / n)} {usd(tot['customer_busy_usd'] / n)} {usd(tot['total_usd'] / n)}")
+    net = network_by_tier(rows, rates)
+    if net:
+        print("\nnetwork by tier (outbound, per UTC month; the only figures here with free tiers applied)")
+        print(f"{'month':<8} {'payer':<11} {'MB sent':>9} {'free GB':>9} {'billed GB':>9} {'list USD':>10} {'billed USD':>10}")
+        for n in net:
+            print(f"{n['month']:<8} {n['payer']:<11} {n['bytes'] / 1e6:>9.3f} {n['free_gb']:>9.4f} {n['billed_gb']:>9.4f} "
+                  f"{n['list_usd']:>10.6f} {n['billed_usd']:>10.6f}")
     agg = rates["aggregator"]
     print(f"aggregator {agg.get('name')}: ${agg['usd_per_hour']:.4f}/h list; "
           + "; ".join(f"site {k} {v.get('name')}: ${v.get('usd_per_hour', 0):.4f}/h"
