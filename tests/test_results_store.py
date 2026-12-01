@@ -54,11 +54,12 @@ def test_plots(tmp_path):
     s = plots.e6_summary(plots.load_e6(store))
     assert s["steady"]["lag"]["missed"] == 2 and s["steady"]["lead"]["vm_minutes"] == [23.7]
     lg = tmp_path / "loadgen-x.json"
-    lg.write_text(json.dumps({"tag": "x", "engine": "sim", "steps": [
+    lg.write_text(json.dumps({"tag": "x", "engine": "sim", "data": "~/data/real.pkl", "steps": [
         {"clients": n, "rounds": [{"train_round_seconds": 10.0 * n, "bytes_up": 1024 * n, "global_acc": 0.5,
                                    "nodes_replied": n}]} for n in (10, 30)]}))
     rs.add("loadgen", "x", [lg], {}, "", "", store=store)
     assert [st["clients"] for st in plots.load_scaling(store)] == [10, 30]
+    assert not plots.load_scaling(store)[0]["synthetic"]
     out = tmp_path / "fig"
     assert plots.plot_e6(store, out).exists() and plots.plot_scaling(store, out).exists()
     assert plots.plot_chaos(store, out) is None                         # nothing stored for chaos

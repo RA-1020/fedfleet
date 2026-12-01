@@ -78,7 +78,7 @@ def plot_e6(store: Path = STORE, out: Path = OUT) -> Path | None:
     deadline = results[0].get("deadline_s", 60)
     plt = _plt()
     patterns = sorted(summary, key=lambda p: (p != "steady", p))
-    fig, axes = plt.subplots(len(patterns), 2, figsize=(9, 3.2 * len(patterns)), squeeze=False)
+    fig, axes = plt.subplots(len(patterns), 2, figsize=(10, 3.4 * len(patterns)), squeeze=False)
     for row, pattern in enumerate(patterns):
         strat = [s for s in STRATEGIES if s in summary[pattern]]
         ax = axes[row][0]
@@ -90,8 +90,8 @@ def plot_e6(store: Path = STORE, out: Path = OUT) -> Path | None:
             ax.annotate(f"{means[i]:.1f}", (i, means[i]), ha="center", va="bottom", xytext=(0, 3),
                         textcoords="offset points")
         runs = max(len(summary[pattern][s]["vm_minutes"]) for s in strat)
-        ax.set_title(f"{pattern} demand: VM minutes in the window (bar = mean of {runs} run(s), dots = runs)")
-        ax.set_ylabel("VM minutes")
+        ax.set_title(f"{pattern.capitalize()} demand: VM minutes")
+        ax.set_ylabel(f"VM minutes (bar = mean of {runs} run{'s' if runs > 1 else ''}, dots = runs)")
         ax = axes[row][1]
         for i, s in enumerate(strat):
             w = summary[pattern][s]["waits"]
@@ -103,8 +103,8 @@ def plot_e6(store: Path = STORE, out: Path = OUT) -> Path | None:
         ax.text(len(strat) - 0.5, deadline, f"deadline {deadline} s", va="bottom", ha="right", color="grey")
         ax.set_xticks(range(len(strat)), strat)
         ax.set_xlim(-0.5, len(strat) - 0.5)
-        ax.set_title(f"{pattern} demand: wait from request to run start, each request")
-        ax.set_ylabel("seconds")
+        ax.set_title(f"{pattern.capitalize()} demand: wait per request")
+        ax.set_ylabel("seconds from request to run start")
     fig.tight_layout()
     path = _save(fig, "e6.svg", out)
     plt.close(fig)
@@ -157,6 +157,7 @@ def load_scaling(store: Path = STORE) -> list[dict]:
                 continue
             accs = [r["global_acc"] for r in rounds if r.get("global_acc") is not None]
             steps.append({"tag": doc.get("tag"), "engine": doc.get("engine"), "clients": s["clients"],
+                          "synthetic": doc.get("data", "synthetic") == "synthetic",
                           "round_s": statistics.mean(r["train_round_seconds"] for r in rounds),
                           "up_kb": statistics.mean((r.get("bytes_up") or 0) for r in rounds) / 1024,
                           "final_acc": accs[-1] if accs else None,
@@ -169,25 +170,30 @@ def plot_scaling(store: Path = STORE, out: Path = OUT) -> Path | None:
     if not steps:
         return None
     plt = _plt()
-    fig, axes = plt.subplots(1, 3, figsize=(10, 3))
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.3))
     for tag in sorted({s["tag"] for s in steps}):
         ss = [s for s in steps if s["tag"] == tag]
         x = [s["clients"] for s in ss]
-        label = f"{tag} ({ss[0]['engine']})"
+        engine = "simulation" if ss[0]["engine"] == "sim" else "processes"
+        label = f"{tag} ({engine}, {'synthetic' if ss[0]['synthetic'] else 'real'} data)"
         axes[0].plot(x, [s["round_s"] for s in ss], marker="o", label=label)
         axes[1].plot(x, [s["up_kb"] for s in ss], marker="o", label=label)
-        acc = [(s["clients"], s["final_acc"]) for s in ss if s["final_acc"] is not None]
+        # Accuracy on synthetic data means nothing, so only real-data runs are drawn there.
+        acc = [(s["clients"], s["final_acc"]) for s in ss if s["final_acc"] is not None and not s["synthetic"]]
         if acc:
-            axes[2].plot(*zip(*acc), marker="o", label=label)
+            axes[2].plot(*zip(*acc), marker="o", label=label, color=axes[0].lines[-1].get_color())
     for ax, title, unit in ((axes[0], "Mean round time", "seconds"),
                             (axes[1], "Upload per round, all sites", "KB"),
-                            (axes[2], "Accuracy after the last round", "accuracy")):
+                            (axes[2], "Accuracy after the last round (real data)", "accuracy")):
         ax.set_title(title)
-        ax.set_xlabel("sites")
+        ax.set_xlabel("sites (log scale)")
         ax.set_ylabel(unit)
         ax.set_xscale("log")
+        ticks = sorted({s["clients"] for s in steps})
+        ax.set_xticks(ticks, [str(t) for t in ticks])
+        ax.minorticks_off()
         ax.grid(alpha=0.3)
-    axes[2].legend(frameon=False)
+    axes[0].legend(frameon=False, fontsize=7)
     fig.tight_layout()
     path = _save(fig, "scaling.svg", out)
     plt.close(fig)
