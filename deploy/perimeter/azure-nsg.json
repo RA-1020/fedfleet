@@ -1,0 +1,11 @@
+[
+  {
+    "name": "tailscale-peer-relay",
+    "priority": 300,
+    "direction": "Inbound",
+    "access": "Allow",
+    "protocol": "Udp",
+    "source": "137.23.50.204/32,45.64.27.195/32",
+    "dport": "40000"
+  }
+]
