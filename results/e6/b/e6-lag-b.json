@@ -1,0 +1,171 @@
+{
+ "strategy": "lag",
+ "tag": "b",
+ "pattern": "steady",
+ "burst": 1,
+ "gap_s": 0,
+ "tail_s": 600,
+ "interval_s": 600,
+ "rounds": 3,
+ "idle_s": 120,
+ "lead_s": 0,
+ "deadline_s": 60,
+ "window": [
+  1796088411.938,
+  1796090931.938
+ ],
+ "window_min": 42.0,
+ "vm_minutes": 21.59,
+ "vm_cost_usd": 0.01612,
+ "requests": [
+  {
+   "name": "e6-lag-b-1",
+   "t_request": 1796088531.948,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796088634.89,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796088738.8471496,
+   "wait_s": 102.9,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-b-2",
+   "t_request": 1796089131.946,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796089249.739,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796089359.1891725,
+   "wait_s": 117.8,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-b-3",
+   "t_request": 1796089731.899,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796089841.895,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796089947.6484175,
+   "wait_s": 110.0,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-b-4",
+   "t_request": 1796090331.912,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796090436.772,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796090542.7113018,
+   "wait_s": 104.9,
+   "missed_deadline": true
+  }
+ ],
+ "controller_events": [
+  {
+   "t": 1796087941.651,
+   "event": "scale_in",
+   "idle_s": 137.3,
+   "azure_status": 202,
+   "up_s": 804.1
+  },
+  {
+   "t": 1796088554.811,
+   "event": "scale_out",
+   "reason": "run e6-lag-b-1 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 52.6
+  },
+  {
+   "t": 1796088624.779,
+   "event": "run_dispatched",
+   "run": "e6-lag-b-1",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 90.6,
+   "answer": "{\"run_id\":\"5719818331357552137\",\"run\":\"fedfleet-runs-e6-lag-b-1\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null,"
+  },
+  {
+   "t": 1796088862.34,
+   "event": "scale_in",
+   "idle_s": 137.4,
+   "azure_status": 202,
+   "up_s": 307.5
+  },
+  {
+   "t": 1796089147.343,
+   "event": "scale_out",
+   "reason": "run e6-lag-b-2 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 57.7
+  },
+  {
+   "t": 1796089239.514,
+   "event": "run_dispatched",
+   "run": "e6-lag-b-2",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 105.6,
+   "answer": "{\"run_id\":\"17168270436213560854\",\"run\":\"fedfleet-runs-e6-lag-b-2\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null"
+  },
+  {
+   "t": 1796089475.358,
+   "event": "scale_in",
+   "idle_s": 137.0,
+   "azure_status": 202,
+   "up_s": 328.0
+  },
+  {
+   "t": 1796089739.682,
+   "event": "scale_out",
+   "reason": "run e6-lag-b-3 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 63.2
+  },
+  {
+   "t": 1796089831.819,
+   "event": "run_dispatched",
+   "run": "e6-lag-b-3",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 97.9,
+   "answer": "{\"run_id\":\"2425974120215424556\",\"run\":\"fedfleet-runs-e6-lag-b-3\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null,"
+  },
+  {
+   "t": 1796090069.642,
+   "event": "scale_in",
+   "idle_s": 138.4,
+   "azure_status": 202,
+   "up_s": 330.0
+  },
+  {
+   "t": 1796090333.989,
+   "event": "scale_out",
+   "reason": "run e6-lag-b-4 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 68.7
+  },
+  {
+   "t": 1796090426.397,
+   "event": "run_dispatched",
+   "run": "e6-lag-b-4",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 92.4,
+   "answer": "{\"run_id\":\"3037181394580110422\",\"run\":\"fedfleet-runs-e6-lag-b-4\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null,"
+  },
+  {
+   "t": 1796090664.102,
+   "event": "scale_in",
+   "idle_s": 138.1,
+   "azure_status": 202,
+   "up_s": 330.1
+  }
+ ]
+}

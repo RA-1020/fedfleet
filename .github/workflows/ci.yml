@@ -27,7 +27,7 @@ jobs:
       - name: Install
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -e . "flwr[dp]==1.38.0" fastapi uvicorn httpx pytest pytest-cov ruff
+          pip install -e ".[analysis]" "flwr[dp]==1.38.0" fastapi uvicorn httpx pytest pytest-cov ruff
           pip install -r deploy/azure_function/requirements.txt
       - name: Lint
         run: ruff check .

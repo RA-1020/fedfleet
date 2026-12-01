@@ -1,0 +1,21 @@
+{
+  "kind": "loadgen",
+  "tag": "mac-a",
+  "added_utc": "2026-12-01T18:11:42Z",
+  "git": {
+    "commit": "8ffb5b9",
+    "uncommitted_changes": true
+  },
+  "params": {
+    "engine": "processes"
+  },
+  "source": "scripts/loadgen.py, tag mac-a",
+  "note": "Load generator, real processes on the Mac",
+  "files": [
+    {
+      "name": "loadgen-mac-a.json",
+      "bytes": 3454,
+      "sha256": "cd70e448c5021517c4e8738e0249c2007ae1b7eeeacd954fed5f646470cf58dd"
+    }
+  ]
+}

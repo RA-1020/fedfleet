@@ -1,0 +1,22 @@
+{
+  "kind": "loadgen",
+  "tag": "sim-a",
+  "added_utc": "2026-12-01T18:11:46Z",
+  "git": {
+    "commit": "8ffb5b9",
+    "uncommitted_changes": true
+  },
+  "params": {
+    "engine": "sim",
+    "data": "synthetic"
+  },
+  "source": "scripts/loadgen.py --engine sim, tag sim-a",
+  "note": "Simulation, synthetic data",
+  "files": [
+    {
+      "name": "loadgen-sim-a.json",
+      "bytes": 3124,
+      "sha256": "57fbc31f52702852bae8fa2b566200eb8642ba22e2d7d16d6031569e5ea1b02c"
+    }
+  ]
+}

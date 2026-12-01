@@ -1,0 +1,71 @@
+{
+ "strategy": "always-on",
+ "tag": "b",
+ "pattern": "steady",
+ "burst": 1,
+ "gap_s": 0,
+ "tail_s": 600,
+ "interval_s": 600,
+ "rounds": 3,
+ "idle_s": 120,
+ "lead_s": 0,
+ "deadline_s": 60,
+ "window": [
+  1796068935.891,
+  1796071455.891
+ ],
+ "window_min": 42.0,
+ "vm_minutes": 42.0,
+ "vm_cost_usd": 0.03136,
+ "requests": [
+  {
+   "name": "e6-always-on-b-1",
+   "t_request": 1796069055.886,
+   "answer": "started",
+   "code": 202,
+   "started": 1796069064.692,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796069157.1058416,
+   "wait_s": 8.8,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-b-2",
+   "t_request": 1796069655.893,
+   "answer": "started",
+   "code": 202,
+   "started": 1796069664.353,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796069754.3750362,
+   "wait_s": 8.5,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-b-3",
+   "t_request": 1796070255.881,
+   "answer": "started",
+   "code": 202,
+   "started": 1796070264.987,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796070357.130531,
+   "wait_s": 9.1,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-b-4",
+   "t_request": 1796070855.888,
+   "answer": "started",
+   "code": 202,
+   "started": 1796070864.626,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796070960.8130467,
+   "wait_s": 8.7,
+   "missed_deadline": false
+  }
+ ],
+ "controller_events": []
+}
