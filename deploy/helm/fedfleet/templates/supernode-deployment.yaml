@@ -54,6 +54,45 @@ spec:
         seccompProfile:
           type: RuntimeDefault
         fsGroup: 10001
+      {{- if .dataClaim }}
+      # 4.7 data check: fail fast, naming the file, if the site's data volume is empty or wrong
+      # (otherwise the SuperNode starts and the first run fails late). Same paths as the run config.
+      initContainers:
+        - name: data-check
+          image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["python", "-c"]
+          args:
+            - |
+              import os, sys
+              base = "/tmp/fedfleet"
+              pkl = base + "/data/RML2016.10a_dict.pkl"
+              cache = pkl + ".spectrograms.pt"
+              problems = []
+              for path in (base + "/backbone.pt", pkl, cache):
+                  if not os.path.isfile(path):
+                      problems.append("missing: " + path)
+                  elif os.path.getsize(path) == 0:
+                      problems.append("empty: " + path)
+              # data.py rebuilds (and writes) the cache when it is older than the data; the volume is
+              # read-only, so an old cache would fail the first round.
+              if not problems and os.path.getmtime(cache) < os.path.getmtime(pkl):
+                  problems.append("older than the data (the site would rewrite it): " + cache)
+              for problem in problems:
+                  print("data-check: " + problem)
+              if problems:
+                  sys.exit(1)
+              print("data-check: ok")
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /tmp/fedfleet, readOnly: true }
+      {{- end }}
       containers:
         - name: supernode
           image: "{{ $.Values.image.repository }}:{{ $.Values.image.tag }}"
