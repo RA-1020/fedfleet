@@ -1,0 +1,31 @@
+{
+  "kind": "e6",
+  "tag": "b",
+  "added_utc": "2026-12-01T18:11:34Z",
+  "git": {
+    "commit": "8ffb5b9",
+    "uncommitted_changes": true
+  },
+  "params": {
+    "pattern": "steady"
+  },
+  "source": "scripts/e6_run.py, tag b",
+  "note": "E6 steady demand, second repetition",
+  "files": [
+    {
+      "name": "e6-always-on-b.json",
+      "bytes": 1395,
+      "sha256": "0fc3559e5c50a0081003f77b025f62bfd362c3978f1e1fa545e43925c2e5a415"
+    },
+    {
+      "name": "e6-lag-b.json",
+      "bytes": 4133,
+      "sha256": "e43ab8dac3e24bedff3328832d637bc4bb45ef860e50ae0772c862d5bb51f3d2"
+    },
+    {
+      "name": "e6-lead-b.json",
+      "bytes": 2575,
+      "sha256": "568d65ebf2b190724ec2d87050d78c41ddfb3499537869a96e35703181852634"
+    }
+  ]
+}

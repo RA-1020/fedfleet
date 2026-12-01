@@ -1,0 +1,67 @@
+{
+ "strategy": "always-on",
+ "tag": "a",
+ "interval_s": 600,
+ "rounds": 3,
+ "idle_s": 120,
+ "lead_s": 0,
+ "deadline_s": 60,
+ "window": [
+  1796041379.806,
+  1796043899.806
+ ],
+ "window_min": 42.0,
+ "vm_minutes": 42.0,
+ "vm_cost_usd": 0.03136,
+ "requests": [
+  {
+   "name": "e6-always-on-a-1",
+   "t_request": 1796041499.812,
+   "answer": "started",
+   "code": 202,
+   "started": 1796041510.946,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796041629.5584104,
+   "wait_s": 11.1,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-a-2",
+   "t_request": 1796042099.813,
+   "answer": "started",
+   "code": 202,
+   "started": 1796042108.529,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796042198.853843,
+   "wait_s": 8.7,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-a-3",
+   "t_request": 1796042699.824,
+   "answer": "started",
+   "code": 202,
+   "started": 1796042708.659,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796042793.6311712,
+   "wait_s": 8.8,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-always-on-a-4",
+   "t_request": 1796043299.768,
+   "answer": "started",
+   "code": 202,
+   "started": 1796043308.619,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796043401.632541,
+   "wait_s": 8.9,
+   "missed_deadline": false
+  }
+ ],
+ "controller_events": []
+}

@@ -1,0 +1,160 @@
+{
+ "strategy": "lag",
+ "tag": "a",
+ "interval_s": 600,
+ "rounds": 3,
+ "idle_s": 120,
+ "lead_s": 0,
+ "deadline_s": 60,
+ "window": [
+  1796044011.389,
+  1796046531.389
+ ],
+ "window_min": 42.0,
+ "vm_minutes": 21.17,
+ "vm_cost_usd": 0.01581,
+ "requests": [
+  {
+   "name": "e6-lag-a-1",
+   "t_request": 1796044131.402,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796044237.696,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796044337.099389,
+   "wait_s": 106.3,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-a-2",
+   "t_request": 1796044731.422,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796044826.731,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796044933.310624,
+   "wait_s": 95.3,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-a-3",
+   "t_request": 1796045331.397,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796045440.287,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796045540.8469503,
+   "wait_s": 108.9,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-a-4",
+   "t_request": 1796045931.392,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796046033.232,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796046142.0259602,
+   "wait_s": 101.8,
+   "missed_deadline": true
+  }
+ ],
+ "controller_events": [
+  {
+   "t": 1796044135.283,
+   "event": "scale_out",
+   "reason": "run e6-lag-a-1 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 105.8
+  },
+  {
+   "t": 1796044227.509,
+   "event": "run_dispatched",
+   "run": "e6-lag-a-1",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 94.0,
+   "answer": "{\"run_id\":\"7780151897109298934\",\"run\":\"fedfleet-runs-e6-lag-a-1\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null,"
+  },
+  {
+   "t": 1796044463.305,
+   "event": "scale_in",
+   "idle_s": 136.8,
+   "azure_status": 202,
+   "up_s": 328.0
+  },
+  {
+   "t": 1796044747.586,
+   "event": "scale_out",
+   "reason": "run e6-lag-a-2 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 111.3
+  },
+  {
+   "t": 1796044816.572,
+   "event": "run_dispatched",
+   "run": "e6-lag-a-2",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 82.4,
+   "answer": "{\"run_id\":\"13359749751215703896\",\"run\":\"fedfleet-runs-e6-lag-a-2\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null"
+  },
+  {
+   "t": 1796045052.994,
+   "event": "scale_in",
+   "idle_s": 137.2,
+   "azure_status": 202,
+   "up_s": 305.4
+  },
+  {
+   "t": 1796045337.509,
+   "event": "scale_out",
+   "reason": "run e6-lag-a-3 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 116.3
+  },
+  {
+   "t": 1796045429.897,
+   "event": "run_dispatched",
+   "run": "e6-lag-a-3",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 96.4,
+   "answer": "{\"run_id\":\"14494011817471408393\",\"run\":\"fedfleet-runs-e6-lag-a-3\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null"
+  },
+  {
+   "t": 1796045667.838,
+   "event": "scale_in",
+   "idle_s": 138.4,
+   "azure_status": 202,
+   "up_s": 330.3
+  },
+  {
+   "t": 1796045952.318,
+   "event": "scale_out",
+   "reason": "run e6-lag-a-4 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 121.8
+  },
+  {
+   "t": 1796046023.021,
+   "event": "run_dispatched",
+   "run": "e6-lag-a-4",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 88.0,
+   "answer": "{\"run_id\":\"13638635985269912931\",\"run\":\"fedfleet-runs-e6-lag-a-4\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null"
+  },
+  {
+   "t": 1796046261.141,
+   "event": "scale_in",
+   "idle_s": 137.6,
+   "azure_status": 202,
+   "up_s": 308.8
+  }
+ ]
+}

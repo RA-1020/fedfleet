@@ -1,0 +1,31 @@
+{
+  "kind": "e6",
+  "tag": "s1",
+  "added_utc": "2026-12-01T18:11:38Z",
+  "git": {
+    "commit": "8ffb5b9",
+    "uncommitted_changes": true
+  },
+  "params": {
+    "pattern": "spike"
+  },
+  "source": "scripts/e6_run.py --pattern spike, tag s1",
+  "note": "E6 spike demand",
+  "files": [
+    {
+      "name": "e6-always-on-s1.json",
+      "bytes": 1924,
+      "sha256": "5a6877a5b5ec40cb674f8887c4693bdaa9288370ff8f0402e04aec26b14f5fa6"
+    },
+    {
+      "name": "e6-lag-s1.json",
+      "bytes": 4541,
+      "sha256": "5b89a42e2ffa44d79b47064cdce295197f581cf2864fcfe16756ed8d81535dbe"
+    },
+    {
+      "name": "e6-lead-s1.json",
+      "bytes": 2557,
+      "sha256": "f55151a9a3828341fbc45a00b3328eaf75b9f4df690ab196dc02c7acda07eb82"
+    }
+  ]
+}

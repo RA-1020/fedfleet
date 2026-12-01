@@ -1,0 +1,22 @@
+{
+  "kind": "loadgen",
+  "tag": "sim-real-a",
+  "added_utc": "2026-12-01T18:11:51Z",
+  "git": {
+    "commit": "8ffb5b9",
+    "uncommitted_changes": true
+  },
+  "params": {
+    "engine": "sim",
+    "data": "real"
+  },
+  "source": "scripts/loadgen.py --engine sim, tag sim-real-a",
+  "note": "Simulation, real data (14.3)",
+  "files": [
+    {
+      "name": "loadgen-sim-real-a.json",
+      "bytes": 5944,
+      "sha256": "e939c14a85176d12cbb487311f6c522e3f1d55c5c8b87437066f0236aa97fc88"
+    }
+  ]
+}

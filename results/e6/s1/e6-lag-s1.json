@@ -1,0 +1,188 @@
+{
+ "strategy": "lag",
+ "tag": "s1",
+ "pattern": "spike",
+ "burst": 3,
+ "gap_s": 240,
+ "tail_s": 600,
+ "interval_s": 1200,
+ "rounds": 3,
+ "idle_s": 120,
+ "lead_s": 0,
+ "deadline_s": 60,
+ "window": [
+  1796083387.001,
+  1796085787.001
+ ],
+ "window_min": 40.0,
+ "vm_minutes": 25.77,
+ "vm_cost_usd": 0.01924,
+ "requests": [
+  {
+   "name": "e6-lag-s1-1",
+   "t_request": 1796083507.05,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796083617.521,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796083725.5420587,
+   "wait_s": 110.5,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-s1-2",
+   "t_request": 1796083747.011,
+   "answer": "started",
+   "code": 202,
+   "started": 1796083755.739,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796083841.7790651,
+   "wait_s": 8.7,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-lag-s1-3",
+   "t_request": 1796083987.012,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796084107.462,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796084213.1959121,
+   "wait_s": 120.4,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-s1-4",
+   "t_request": 1796084706.972,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796084831.343,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796084940.4677484,
+   "wait_s": 124.4,
+   "missed_deadline": true
+  },
+  {
+   "name": "e6-lag-s1-5",
+   "t_request": 1796084947.007,
+   "answer": "started",
+   "code": 202,
+   "started": 1796084955.655,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796085051.7784228,
+   "wait_s": 8.6,
+   "missed_deadline": false
+  },
+  {
+   "name": "e6-lag-s1-6",
+   "t_request": 1796085187.002,
+   "answer": "queued",
+   "code": 202,
+   "started": 1796085298.087,
+   "rounds": 3,
+   "final_acc": 0.497,
+   "last_ts": 1796085401.9940548,
+   "wait_s": 111.1,
+   "missed_deadline": true
+  }
+ ],
+ "controller_events": [
+  {
+   "t": 1796083514.872,
+   "event": "scale_out",
+   "reason": "run e6-lag-s1-1 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 0.0
+  },
+  {
+   "t": 1796083607.43,
+   "event": "run_dispatched",
+   "run": "e6-lag-s1-1",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 98.6,
+   "answer": "{\"run_id\":\"12244592673940729997\",\"run\":\"fedfleet-runs-e6-lag-s1-1\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":nul"
+  },
+  {
+   "t": 1796083959.76,
+   "event": "scale_in",
+   "idle_s": 137.6,
+   "azure_status": 202,
+   "up_s": 444.9
+  },
+  {
+   "t": 1796084004.962,
+   "event": "scale_out",
+   "reason": "run e6-lag-s1-3 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 7.4
+  },
+  {
+   "t": 1796084097.366,
+   "event": "run_dispatched",
+   "run": "e6-lag-s1-3",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 108.6,
+   "answer": "{\"run_id\":\"11033209983782213086\",\"run\":\"fedfleet-runs-e6-lag-s1-3\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":nul"
+  },
+  {
+   "t": 1796084333.496,
+   "event": "scale_in",
+   "idle_s": 137.1,
+   "azure_status": 202,
+   "up_s": 328.5
+  },
+  {
+   "t": 1796084728.148,
+   "event": "scale_out",
+   "reason": "run e6-lag-s1-4 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 12.9
+  },
+  {
+   "t": 1796084821.312,
+   "event": "run_dispatched",
+   "run": "e6-lag-s1-4",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 112.3,
+   "answer": "{\"run_id\":\"43593539037430614\",\"run\":\"fedfleet-runs-e6-lag-s1-4\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":null,\""
+  },
+  {
+   "t": 1796085172.721,
+   "event": "scale_in",
+   "idle_s": 137.9,
+   "azure_status": 202,
+   "up_s": 444.6
+  },
+  {
+   "t": 1796085196.045,
+   "event": "scale_out",
+   "reason": "run e6-lag-s1-6 needs 3 sites, 2 online",
+   "azure_status": 202,
+   "minutes_today": 20.3
+  },
+  {
+   "t": 1796085288.013,
+   "event": "run_dispatched",
+   "run": "e6-lag-s1-6",
+   "online": 3,
+   "needed": 3,
+   "waited_s": 99.2,
+   "answer": "{\"run_id\":\"12927999244828038473\",\"run\":\"fedfleet-runs-e6-lag-s1-6\",\"rounds\":3,\"min_nodes\":3,\"compression\":\"none\",\"dp\":false,\"dp_max_epsilon\":null,\"resume\":false,\"secagg\":false,\"rounds_done_before\":nul"
+  },
+  {
+   "t": 1796085525.258,
+   "event": "scale_in",
+   "idle_s": 137.9,
+   "azure_status": 202,
+   "up_s": 329.2
+  }
+ ]
+}
