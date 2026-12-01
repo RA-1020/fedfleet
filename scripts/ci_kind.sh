@@ -56,12 +56,12 @@ job="$(sed \
   -e "s/namespace: fedfleet-test/namespace: $NS/" \
   -e 's/image: fedfleet:dev/image: fedfleet:ci/' \
   -e 's/imagePullPolicy: IfNotPresent/imagePullPolicy: Never/' \
-  -e "s/num-server-rounds=3/num-server-rounds=$ROUNDS/" \
+  -e "s/num-server-rounds=3/num-server-rounds=$ROUNDS min-nodes=$SITES round-timeout=300.0/" \
   -e "s/name: RUN_NAME, value: \"\"/name: RUN_NAME, value: \"$RUN_NAME\"/" \
   deploy/k8s/submit-job.yaml)"
 # a sed that matched nothing must fail here, not later
 for want in "namespace: $NS" "image: fedfleet:ci" "imagePullPolicy: Never" \
-            "num-server-rounds=$ROUNDS" "value: \"$RUN_NAME\""; do
+            "num-server-rounds=$ROUNDS min-nodes=$SITES round-timeout=300.0" "value: \"$RUN_NAME\""; do
   grep -qF -- "$want" <<<"$job" || { echo "!! substitution missing in the Job: $want"; exit 1; }
 done
 kubectl -n "$NS" delete job fedfleet-run --ignore-not-found
