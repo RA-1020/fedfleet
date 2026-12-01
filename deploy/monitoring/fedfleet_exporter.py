@@ -42,6 +42,8 @@ class Run:
         self.totals = {"rounds": 0, "bytes_up": 0, "bytes_down": 0,
                        "provider_usd": 0.0, "customer_usd": 0.0, "nodes_dropped": 0}
         self.resumes = 0
+        self.site_rounds: dict[str, int] = {}    # client-rounds: valid replies per site
+        self.site_bytes_up: dict[str, int] = {}
 
     def reset(self):
         self.__init__(self.path, self.name)
@@ -83,6 +85,11 @@ class Run:
             t["bytes_up"] += row.get("bytes_up", 0) or 0
             t["bytes_down"] += row.get("bytes_down", 0) or 0
             t["nodes_dropped"] += row.get("nodes_dropped", 0) or 0
+            for s in row.get("sites") or []:
+                k = "unknown" if s.get("site") is None else str(s["site"])
+                self.site_rounds[k] = self.site_rounds.get(k, 0) + 1
+                sent = s.get("bytes_up") if s.get("bytes_up") is not None else row.get("bytes_per_update", 0) or 0
+                self.site_bytes_up[k] = self.site_bytes_up.get(k, 0) + sent
             if cost:
                 t["provider_usd"] += cost["provider_usd"]
                 t["customer_usd"] += cost["customer_usd"]
@@ -112,6 +119,13 @@ def render(runs: list[Run]) -> str:
         metric("fedfleet_bytes_up_total", "counter", "Bytes sent by sites to the aggregator", L, t["bytes_up"])
         metric("fedfleet_bytes_down_total", "counter", "Bytes sent by the aggregator to sites", L, t["bytes_down"])
         metric("fedfleet_nodes_dropped_total", "counter", "Asked sites that sent no valid reply", L, t["nodes_dropped"])
+        metric("fedfleet_client_rounds_total", "counter",
+               "Client-rounds: valid site replies summed over rounds", L, sum(r.site_rounds.values()))
+        for site, n in sorted(r.site_rounds.items()):
+            metric("fedfleet_site_rounds_total", "counter", "Rounds in which this site sent a valid reply",
+                   {**L, "site": site}, n)
+            metric("fedfleet_site_bytes_up_total", "counter", "Bytes this site sent to the aggregator",
+                   {**L, "site": site}, r.site_bytes_up.get(site, 0))
         for side in ("provider", "customer"):
             metric("fedfleet_cost_usd_total", "counter",
                    "Cost at list prices before free tiers and credits", {**L, "side": side}, t[f"{side}_usd"])
@@ -121,6 +135,8 @@ def render(runs: list[Run]) -> str:
         metric("fedfleet_round", "gauge", "Latest training round", L, row.get("round"))
         metric("fedfleet_round_timestamp_seconds", "gauge", "When the latest round was written", L, row.get("timestamp"))
         metric("fedfleet_nodes_online", "gauge", "Sites online at the latest round", L, row.get("nodes_online"))
+        metric("fedfleet_nodes_enrolled", "gauge", "Sites enrolled: the most seen registered with the SuperLink in this run",
+               L, row.get("nodes_registered"))
         metric("fedfleet_nodes_asked", "gauge", "Sites asked in the latest round", L, row.get("nodes_asked"))
         metric("fedfleet_nodes_replied", "gauge", "Sites that replied in the latest round", L, row.get("nodes_replied"))
         metric("fedfleet_round_bytes_up", "gauge", "Bytes up in the latest round", L, row.get("bytes_up"))

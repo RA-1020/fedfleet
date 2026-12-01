@@ -20,6 +20,11 @@ The round wall time is the time from the previous row to this one (training, agg
 global evaluation and checkpoint), so the rounds of a run add up to the run. Busy time
 (setup + training) is reported beside it, as the share a perfectly elastic site would pay.
 
+Network by tier (network_by_tier): free allowances are monthly, so they cannot be applied to
+one round. network_by_tier() adds up each payer's outbound bytes per calendar month (UTC) and
+splits them into the free tier and the billed tier, with egress_free_gb_per_month from the
+rate card. This is the only place free tiers are applied; every other figure is a list price.
+
 Not per round, so kept apart: the report function's cost per call (report_cost), and the
 fixed monthly costs (disks, addresses, the state backups every 5 minutes), which D2 reports
 as fixed costs.
@@ -95,7 +100,7 @@ def round_cost(row: dict, rates: dict, wall_seconds: float | None = None,
         busy = busy_s * r.get("usd_per_hour", 0.0) / 3600
         # The site's own upload size (smaller with compression); older rows only have the
         # update size, which equals the upload when nothing is compressed.
-        sent = s.get("bytes_up") if s.get("bytes_up") is not None else row.get("bytes_per_update", 0)
+        sent = _site_sent(row, s)
         up = sent * r.get("egress_usd_per_gb", 0.0) / GB
         customer_compute += compute
         customer_egress += up
@@ -129,6 +134,44 @@ def round_cost(row: dict, rates: dict, wall_seconds: float | None = None,
         "sites": sites_out,
         "basis": "list prices before free tiers and credits",
     }
+
+
+def _site_sent(row: dict, s: dict) -> int:
+    return s.get("bytes_up") if s.get("bytes_up") is not None else row.get("bytes_per_update", 0) or 0
+
+
+def network_by_tier(rows: list[dict], rates: dict) -> list[dict]:
+    """Outbound bytes per payer and UTC month, split into the free and the billed tier.
+
+    Payers: the aggregator (bytes sent down to the sites) and each site (bytes sent up).
+    A month's first egress_free_gb_per_month GB are free; the rest is billed at the payer's
+    egress_usd_per_gb. Rows of several runs can be passed together, since allowances are
+    shared within a month. Rows without a timestamp go to month "unknown".
+    """
+    import time
+
+    totals: dict[tuple[str, str], int] = {}
+    for row in rows:
+        if "round" not in row or row["round"] == 0 or "train_round_seconds" not in row:
+            continue
+        ts = row.get("timestamp")
+        month = time.strftime("%Y-%m", time.gmtime(ts)) if ts is not None else "unknown"
+        key = (month, "aggregator")
+        totals[key] = totals.get(key, 0) + (row.get("bytes_down", 0) or 0)
+        for s in row.get("sites") or []:
+            key = (month, f"site {s.get('site')}")
+            totals[key] = totals.get(key, 0) + _site_sent(row, s)
+    out = []
+    for (month, payer), sent in sorted(totals.items()):
+        r = rates["aggregator"] if payer == "aggregator" else _site_rate(rates, payer.split(" ", 1)[1])
+        gb = sent / GB
+        free_gb = min(gb, r.get("egress_free_gb_per_month", 0.0))
+        billed_gb = gb - free_gb
+        price = r.get("egress_usd_per_gb", 0.0)
+        out.append({"month": month, "payer": payer, "name": r.get("name"), "bytes": sent,
+                    "free_gb": free_gb, "billed_gb": billed_gb,
+                    "list_usd": gb * price, "billed_usd": billed_gb * price})
+    return out
 
 
 def run_costs(rows: list[dict], rates: dict) -> list[tuple[dict, dict]]:
