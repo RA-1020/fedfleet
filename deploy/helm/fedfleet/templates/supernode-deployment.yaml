@@ -28,6 +28,25 @@ spec:
         {{- else }}
         {{- toYaml .nodeSelector | nindent 8 }}
         {{- end }}
+      {{- $aa := $.Values.supernode.antiAffinity | default "off" }}
+      {{- if not (has $aa (list "preferred" "required" "off")) }}
+      {{- fail (printf "supernode.antiAffinity must be preferred, required or off, not %q" $aa) }}
+      {{- end }}
+      {{- if ne $aa "off" }}
+      {{- $term := dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict
+            "matchLabels" (dict "app.kubernetes.io/name" "supernode" "app.kubernetes.io/instance" $.Release.Name)
+            "matchExpressions" (list (dict "key" "fedfleet.io/site" "operator" "Exists")
+                                      (dict "key" "fedfleet.io/site" "operator" "NotIn" "values" (list .name)))) }}
+      affinity:
+        podAntiAffinity:
+          {{- if eq $aa "required" }}
+          requiredDuringSchedulingIgnoredDuringExecution:
+            {{- toYaml (list $term) | nindent 12 }}
+          {{- else }}
+          preferredDuringSchedulingIgnoredDuringExecution:
+            {{- toYaml (list (dict "weight" 100 "podAffinityTerm" $term)) | nindent 12 }}
+          {{- end }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

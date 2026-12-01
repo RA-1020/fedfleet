@@ -25,6 +25,9 @@ superlink:
 # `residency` (task 7.10: pod label and nodeSelector fedfleet.io/residency) and
 # `dataClaim` (a PVC with the site's data/ and backbone.pt, mounted read-only at ~/fedfleet).
 supernode:
+  # 4.7: keep two sites off one node (preferred = soft, required = hard, off = no rule). Only other
+  # sites' pods count, so a site's own rolling update is never blocked.
+  antiAffinity: preferred
   resources:
     requests: { cpu: 500m, memory: 1Gi }
     limits:   { cpu: "2", memory: 3Gi }
