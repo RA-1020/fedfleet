@@ -17,9 +17,17 @@ spec:
         app.kubernetes.io/name: supernode
         app.kubernetes.io/instance: {{ $.Release.Name }}
         fedfleet.io/site: {{ .name }}
+        {{- with .residency }}
+        fedfleet.io/residency: {{ . | quote }}
+        {{- end }}
     spec:
       nodeSelector:
+        {{- if .residency }}
+        {{- /* residency (7.10): pin the pod to nodes of its residency, keeping the site selector */}}
+        {{- toYaml (merge (dict "fedfleet.io/residency" .residency) (default (dict) .nodeSelector)) | nindent 8 }}
+        {{- else }}
         {{- toYaml .nodeSelector | nindent 8 }}
+        {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

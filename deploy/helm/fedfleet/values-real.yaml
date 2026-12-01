@@ -39,6 +39,7 @@ sites:
   - name: site2
     partitionId: 2
     nodeSelector: { fedfleet.io/site: site2 }
+    residency: apac         # task 7.10; the Azure node is labelled fedfleet.io/residency=apac
     dataClaim: site2-data
     # Azure B2s: 2 vCPU, 4 GiB, shared with the k3s agent (~0.4 GiB) and the live site's idle
     # service. Loading the spectrogram cache needs room. ESTIMATE, check with kubectl top.

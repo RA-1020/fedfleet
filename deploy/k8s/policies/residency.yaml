@@ -1,0 +1,49 @@
+# Residency (task 7.10): a site pod must declare an allowed residency and be pinned to nodes with
+# the same residency label. At admission a pod has no node yet, so the policy checks the pod: its
+# label fedfleet.io/residency must be on the allowed list, and its nodeSelector must hold the same
+# key and value, so the scheduler can only place it on nodes of that residency.
+# Applies in namespaces labelled fedfleet.io/residency-enforced=true, to pods labelled
+# app.kubernetes.io/name=supernode, except helm test's pod (app.kubernetes.io/component=test,
+# no data, no site label). Cluster-scoped: the cluster admin applies it (README.md).
+# The 2nd and 3rd checks are guarded so a pod without the label gets the 1st check's message,
+# not a CEL "no such key" error.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fedfleet-residency
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+    namespaceSelector:
+      matchLabels: { fedfleet.io/residency-enforced: "true" }
+    objectSelector:
+      matchLabels: { app.kubernetes.io/name: supernode }
+      matchExpressions:   # helm test's pod uses the SuperNode labels for the NetworkPolicy
+        - { key: app.kubernetes.io/component, operator: NotIn, values: [test] }
+  variables:
+    - name: labels
+      expression: "has(object.metadata.labels) ? object.metadata.labels : {}"
+    - name: selector
+      expression: "has(object.spec.nodeSelector) ? object.spec.nodeSelector : {}"
+    - name: hasResidency
+      expression: "'fedfleet.io/residency' in variables.labels"
+  validations:
+    - expression: "variables.hasResidency"
+      message: "site pod has no fedfleet.io/residency label"
+    - expression: "!variables.hasResidency || variables.labels['fedfleet.io/residency'] in ['apac']"
+      messageExpression: "'residency ' + variables.labels['fedfleet.io/residency'] + ' is not allowed here (allowed: apac)'"
+    - expression: "!variables.hasResidency || ('fedfleet.io/residency' in variables.selector && variables.selector['fedfleet.io/residency'] == variables.labels['fedfleet.io/residency'])"
+      message: "site pod is not pinned to nodes of its own residency (nodeSelector fedfleet.io/residency)"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fedfleet-residency
+spec:
+  policyName: fedfleet-residency
+  validationActions: [Deny, Audit]
