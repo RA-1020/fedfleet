@@ -12,7 +12,9 @@ memory_gb = 12
 # (3,000 OCPU-hours and 18,000 GB-hours a month), so the bill for it is $0.
 usd_per_ocpu_hour = 0.01
 usd_per_gb_hour = 0.0015
-# OCI outbound data: not looked up yet; 0 until confirmed.
+# OCI outbound data: the first 10 TB a month are free in every region (oracle.com/cloud/networking/
+# virtual-cloud-network/pricing, read 1 Dec 2026); FedFleet sends well under 1 GB a month. The list
+# rate beyond 10 TB was not confirmed for Mumbai, so 0 here.
 egress_usd_per_gb = 0.0
 
 [sites.0]
@@ -40,3 +42,30 @@ egress_usd_per_gb = 0.12
 name = "unknown"
 usd_per_hour = 0.0
 egress_usd_per_gb = 0.0
+
+# Off-site backup of the run folders (task 10.6), charged to the provider per round.
+[storage]
+name = "azure-blob-hot-lrs-indiasouthcentral"
+# StorageV2 "General Block Blob v2", Hot LRS, India South Central, from Azure's Retail Prices API
+# (prices.azure.com, read 1 Dec 2026): data stored $0.02 per GB-month (first 50 TB); write
+# operations $0.055 per 10,000.
+usd_per_gb_month = 0.02
+usd_per_10k_writes = 0.055
+# Attribution rules, not prices: the backup uploads each changed file every 15 s, so a round
+# makes about 2 writes (rounds.jsonl and latest_checkpoint.pt); a round's checkpoint is about
+# one exchanged update and its log line about 1 KB; data is charged for one month of keeping.
+writes_per_round = 2
+row_bytes = 1024
+retention_months = 1.0
+
+# The round report (Azure Function, Flex Consumption, East Asia); cost per call, not per round.
+[report]
+name = "azure-functions-flex-eastasia"
+# On Demand, from Azure's Retail Prices API (read 1 Dec 2026): execution time $0.000037 per
+# GB-second, executions $0.000004 per 10 (= $0.0000004 each). Free monthly grants not applied.
+usd_per_gb_second = 0.000037
+usd_per_execution = 0.0000004
+memory_gb = 0.5
+# Median warm call measured on 1 Dec 2026 from the client (scripts/func_latency.sh): 3.49 s; the
+# billed execution time is somewhat shorter (it excludes the network).
+seconds_per_report = 3.49
