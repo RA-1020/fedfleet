@@ -11,15 +11,16 @@ set -uo pipefail
 RG="${AZ_RESOURCE_GROUP:-fedfleet-rg}"
 APPLY=0; [ "${1:-}" = "--apply" ] && APPLY=1
 
-component() {   # $1 = type, $2 = name
-  case "$1" in
-    Microsoft.Compute/virtualMachines) case "$2" in *standby*) echo standby ;; *) echo site ;; esac ;;
-    Microsoft.Compute/disks) case "$2" in *standby*) echo standby ;; *) echo site ;; esac ;;
-    Microsoft.Network/*) echo network ;;
-    Microsoft.Storage/storageAccounts) echo backup ;;
-    Microsoft.Web/sites|Microsoft.Web/serverFarms) echo report ;;
-    Microsoft.Insights/*|Microsoft.OperationalInsights/*) echo report ;;
-    Microsoft.ManagedIdentity/*) echo report ;;
+component() {   # $1 = type (Azure returns some in lower case), $2 = name
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    microsoft.compute/virtualmachines|microsoft.compute/disks)
+      case "$2" in *standby*) echo standby ;; *) echo site ;; esac ;;
+    microsoft.network/*) echo network ;;
+    # fedfleetruns* holds the run backups; any other account was made for the Function app
+    microsoft.storage/storageaccounts) case "$2" in fedfleetruns*) echo backup ;; *) echo report ;; esac ;;
+    microsoft.web/sites|microsoft.web/serverfarms) echo report ;;
+    microsoft.insights/*|microsoft.operationalinsights/*) echo report ;;
+    microsoft.managedidentity/*) echo report ;;
     *) echo "" ;;
   esac
 }
