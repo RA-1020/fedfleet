@@ -21,7 +21,9 @@ mkdir -p logs
 [ -f "$LOG" ] || echo "utc,mode,idle_s,http,connect_s,ttfb_s,total_s,bytes" > "$LOG"
 
 setup() {
-  HOST=$(az functionapp show -g "$RG" -n "$APP" --query defaultHostName -o tsv) || exit 1
+  # az functionapp show leaves defaultHostName empty for Flex Consumption apps; the resource view has it
+  HOST=$(az resource show -g "$RG" -n "$APP" --resource-type Microsoft.Web/sites \
+    --query properties.defaultHostName -o tsv) || exit 1
   KEY=$(az functionapp function keys list -g "$RG" -n "$APP" --function-name report --query default -o tsv) || exit 1
   [ -n "$HOST" ] && [ -n "$KEY" ] || { echo "could not read the host name or the function key"; exit 1; }
 }
