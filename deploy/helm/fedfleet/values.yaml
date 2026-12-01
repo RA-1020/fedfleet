@@ -22,6 +22,7 @@ superlink:
   externalFleetNodePort: null   # e.g. 30092: Fleet API for sites outside the cluster
 
 # Default resources of each site; a site entry may set its own `resources`, `tlsSecret` and
+# `residency` (task 7.10: pod label and nodeSelector fedfleet.io/residency) and
 # `dataClaim` (a PVC with the site's data/ and backbone.pt, mounted read-only at ~/fedfleet).
 supernode:
   resources:
@@ -37,9 +38,12 @@ sites:
   - name: site0
     partitionId: 0
     nodeSelector: { fedfleet.io/site: site0 }
+    residency: apac
   - name: site1
     partitionId: 1
     nodeSelector: { fedfleet.io/site: site1 }
+    residency: apac
   - name: site2
     partitionId: 2
     nodeSelector: { fedfleet.io/site: site2 }
+    residency: apac
