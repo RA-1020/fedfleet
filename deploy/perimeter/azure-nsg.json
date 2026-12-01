@@ -5,7 +5,7 @@
     "direction": "Inbound",
     "access": "Allow",
     "protocol": "Udp",
-    "source": "137.23.50.204/32,45.64.27.195/32",
+    "source": "2 address(es), sha256 2a687b6a97e1503a",
     "dport": "40000"
   }
 ]

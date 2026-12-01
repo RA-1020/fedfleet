@@ -35,7 +35,9 @@ the VM opened; ICMP; loopback; new SSH connections on port 22 from any address; 
 the API server; everything else is rejected.
 
 Azure NSG: one rule of our own, `tailscale-peer-relay`, allowing UDP 40000 inbound for
-Tailscale's direct connections. There is no inbound SSH rule, so the Azure site is reachable
+Tailscale's direct connections, from two specific public addresses only. Specific addresses are
+not written into git; `azure-nsg.json` keeps their count and a short SHA-256, so the check still
+reports any change to them. There is no inbound SSH rule, so the Azure site is reachable
 only through the tailnet. Azure's default rules (priority 65000 and up) deny all other inbound
 traffic from the internet.
 

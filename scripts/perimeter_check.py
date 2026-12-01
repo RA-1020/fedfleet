@@ -20,6 +20,7 @@ The Oracle security list is not checked here; see deploy/perimeter/README.md.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -45,11 +46,21 @@ def static_input_rules(text: str) -> list[str]:
     return out
 
 
+def _source(r: dict) -> str:
+    """The rule's sources. Specific addresses (the owner's and the servers' public IPs) are kept
+    out of git: they are stored as a count and a short SHA-256, which still changes when they do."""
+    prefixes = [r["sourceAddressPrefix"]] if r.get("sourceAddressPrefix") else sorted(r.get("sourceAddressPrefixes") or [])
+    if all(p in ("*", "Internet", "VirtualNetwork", "AzureLoadBalancer") for p in prefixes):
+        return ",".join(prefixes)
+    digest = hashlib.sha256(",".join(prefixes).encode()).hexdigest()[:16]
+    return f"{len(prefixes)} address(es), sha256 {digest}"
+
+
 def nsg_rules(rules: list[dict]) -> list[dict]:
     """An NSG's own rules, reduced to the fields that decide what gets in, sorted by priority."""
     keep = []
     for r in rules:
-        src = r.get("sourceAddressPrefix") or ",".join(sorted(r.get("sourceAddressPrefixes") or []))
+        src = _source(r)
         dport = r.get("destinationPortRange") or ",".join(sorted(r.get("destinationPortRanges") or []))
         keep.append({"name": r["name"], "priority": r["priority"], "direction": r["direction"],
                      "access": r["access"], "protocol": r["protocol"], "source": src, "dport": dport})
@@ -87,7 +98,7 @@ def main() -> int:
         ORACLE_FILE.write_text("\n".join(running) + "\n")
         NSG_FILE.write_text(json.dumps(nsg, indent=2) + "\n")
         print(f"wrote {ORACLE_FILE.relative_to(ROOT)} ({len(running)} rules) and "
-              f"{NSG_FILE.relative_to(ROOT)} ({len(nsg)} rules); review with git diff")
+              f"{NSG_FILE.relative_to(ROOT)} ({len(nsg)} NSG rules); review with git diff")
         return 0
     want_oracle = static_input_rules(ORACLE_FILE.read_text())
     want_nsg = json.loads(NSG_FILE.read_text())

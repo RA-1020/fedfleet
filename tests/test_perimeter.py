@@ -43,4 +43,8 @@ def test_nsg_reduced_and_sorted():
               "sourceAddressPrefix": "*", "destinationPortRange": "40000"}]
     out = pc.nsg_rules(rules)
     assert [r["name"] for r in out] == ["a", "b"]
-    assert out[1]["source"] == "10.0.0.0/8,100.64.0.0/10" and "etag" not in out[1]
+    assert out[0]["source"] == "*"
+    assert out[1]["source"].startswith("2 address(es), sha256 ") and "10.0.0.0" not in out[1]["source"]
+    assert "etag" not in out[1]
+    swapped = dict(rules[0], sourceAddressPrefixes=["100.64.0.0/10", "10.0.0.0/8"])
+    assert pc.nsg_rules([swapped])[0]["source"] == out[1]["source"]       # order does not matter
