@@ -26,7 +26,7 @@ from report_pdf import render_pdf
 from report_sign import key_id, private_key, public_hex, sign
 
 app = func.FunctionApp(http_auth_level=func.AuthLevel.FUNCTION)
-RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+RUN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$")   # no "..", no leading "/"
 
 
 def _signed(data: dict) -> tuple[dict, bytes, str]:
@@ -83,7 +83,7 @@ def report(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="round-complete", methods=["POST"])
 def round_complete(req: func.HttpRequest) -> func.HttpResponse:
     run = req.params.get("run", "")
-    if not RUN_RE.match(run):
+    if len(run) > 200 or not RUN_RE.match(run):
         return func.HttpResponse("run: a run folder name", status_code=400)
     sas, out = os.environ.get("BLOB_SAS_URL", ""), os.environ.get("REPORT_SAS_URL", "")
     if not sas or not out:
