@@ -41,8 +41,14 @@ def test_pdf_is_well_formed():
     assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
     xref = int(pdf.rsplit(b"startxref", 1)[1].split()[0])
     assert pdf[xref:xref + 4] == b"xref"
-    assert pdf.count(b"/Type /Page ") == 2                            # about 127 lines, 69 to a page
+    pages = pdf.count(b"/Type /Page ")
+    assert pages >= 4 and f"({pages} / {pages}) Tj".encode() in pdf   # 120 runs, header repeated
+    assert pdf.count(b"(Run) Tj") == pages
     assert b"bad \\(run\\)" in pdf                                    # parentheses escaped
+    one = report_pdf.render_pdf({**REPORT, "runs": [{**REPORT["runs"][0], "per_round": [
+        {"round": 1, "global_acc": 0.48, "global_loss": 1.5, "replied": 3, "asked": 3, "wall_seconds": 31.7,
+         "provider_usd": 0.0003, "customer_usd": 0.0004, "total_usd": 0.0007}]}]})
+    assert b"(Sites replied) Tj" in one and b"(3 of 3) Tj" in one and b"(FINAL ACCURACY) Tj" in one
 
 
 def test_verify_script(tmp_path):
