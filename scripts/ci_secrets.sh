@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp)"; trap 'rm -f "$tmp"' EXIT
 cp .secrets.baseline "$tmp"
 detect-secrets scan --exclude-files '(^|/)(\.git|node_modules|\.venv)/' \
-  --exclude-files '\.secrets\.baseline$' --baseline "$tmp" > /dev/null
+  --exclude-files '\.secrets\.baseline$' \
+  --exclude-lines '"sha256": "[0-9a-f]{64}"' --baseline "$tmp" > /dev/null
 python3 - "$tmp" <<'PY'
 import json, sys
 results = json.load(open(sys.argv[1]))["results"]
