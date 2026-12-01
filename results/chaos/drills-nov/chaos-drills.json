@@ -1,0 +1,114 @@
+{
+ "unit": "seconds after the fault (for the site cuts: after the cut was healed)",
+ "note": "Transcribed from the project notes, not from raw logs: claude/layer3-dp-2026-11-23.md, claude/secagg-spike-2026-11-24.md, claude/layer3-hardening-2026-11-24.md and claude/chaos-mesh-9-1-2026-11-30.md. A list holds one value per run; a value marked mean_only is the only figure kept.",
+ "drills": [
+  {
+   "name": "Aggregator kill, DP (kill-dp-2)",
+   "date": "2026-11-23",
+   "platform": "systemd",
+   "milestones": {
+    "aggregator back": [
+     10.3
+    ],
+    "all sites online": [
+     15.0
+    ],
+    "first new round": [
+     60.6
+    ]
+   }
+  },
+  {
+   "name": "Aggregator kill, plain, 3 runs",
+   "date": "2026-11-24",
+   "platform": "systemd",
+   "mean_only": true,
+   "milestones": {
+    "first new round": [
+     60.1
+    ]
+   }
+  },
+  {
+   "name": "Aggregator kill, SecAgg+ and DP, 3 runs",
+   "date": "2026-11-24",
+   "platform": "systemd",
+   "milestones": {
+    "aggregator back": [
+     10.3,
+     8.4,
+     9.4
+    ],
+    "all sites online": [
+     19.4,
+     13.0,
+     14.0
+    ],
+    "resumed": [
+     39.9,
+     31.7,
+     33.0
+    ],
+    "first new round": [
+     118.1,
+     78.5,
+     78.9
+    ]
+   }
+  },
+  {
+   "name": "Site cut for 90 s, plain, 3 runs",
+   "date": "2026-11-24",
+   "platform": "systemd",
+   "mean_only": true,
+   "milestones": {
+    "site reconnected": [
+     16.1
+    ]
+   },
+   "comment": "measured from the heal, 90 s after the cut"
+  },
+  {
+   "name": "Site cut for 90 s, SecAgg+, 3 runs",
+   "date": "2026-11-24",
+   "platform": "systemd",
+   "milestones": {
+    "site reconnected": [
+     19.1,
+     10.7,
+     14.5
+    ]
+   },
+   "comment": "measured from the heal, 90 s after the cut"
+  },
+  {
+   "name": "SuperLink pod killed (Chaos Mesh)",
+   "date": "2026-11-30",
+   "platform": "k3s",
+   "milestones": {
+    "aggregator back": [
+     13.0
+    ],
+    "all sites online": [
+     18.0,
+     25.0
+    ]
+   },
+   "comment": "all sites online: the range over the sites, not separate runs"
+  },
+  {
+   "name": "Site pod killed (Chaos Mesh)",
+   "date": "2026-11-30",
+   "platform": "k3s",
+   "milestones": {
+    "pod Ready": [
+     1.7
+    ],
+    "site reconnected": [
+     5.9
+    ]
+   },
+   "comment": "pod Ready: the new pod passes its readiness probe"
+  }
+ ]
+}
