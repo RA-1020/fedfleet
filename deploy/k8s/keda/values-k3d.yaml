@@ -1,0 +1,11 @@
+# k3d test of KEDA (task 8.2): site 2 scales between 0 and 1 replica from the demand stub
+# (deploy/k8s/keda/demand-stub.yaml). Also rendered by the helm CI job.
+#   helm upgrade --install fft deploy/helm/fedfleet -n fedfleet-test --reset-values \
+#     -f deploy/k8s/keda/values-k3d.yaml --wait
+keda:
+  enabled: true
+  demandUrl: http://demand.fedfleet-test.svc:8080/demand.json
+sites:
+  - { name: site0, partitionId: 0, nodeSelector: { fedfleet.io/site: site0 }, residency: apac }
+  - { name: site1, partitionId: 1, nodeSelector: { fedfleet.io/site: site1 }, residency: apac }
+  - { name: site2, partitionId: 2, nodeSelector: { fedfleet.io/site: site2 }, residency: apac, autoscale: true }

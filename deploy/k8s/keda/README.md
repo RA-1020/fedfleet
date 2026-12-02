@@ -1,0 +1,79 @@
+# KEDA: scale a site's SuperNode to zero (task 8.2)
+
+A site with `autoscale: true` in the chart gets a KEDA ScaledObject that keeps its SuperNode
+between 0 and 1 replica from a demand signal. The signal is a JSON document `{"wanted": N}`, read by
+KEDA's `metrics-api` trigger:
+
+- `wanted` >= 1: the site comes up (or stays up);
+- `wanted` 0: the site goes to zero `keda.cooldownPeriod` seconds (120) after the last demand.
+
+The Deployment of such a site has no `replicas:` field, so `helm upgrade` never fights KEDA.
+Everything is off by default (`keda.enabled: false`), and `templates/scaledobject.yaml` renders only
+when the cluster serves `keda.sh/v1alpha1`, so the chart still installs on a cluster without KEDA.
+
+| File | What |
+|---|---|
+| `demand-stub.yaml` | k3d only: the demand signal from a ConfigMap, served by `python -m http.server` in the FedFleet image (restricted). |
+| `values-k3d.yaml` | Chart values for the k3d test: KEDA on, the stub's URL, site 2 `autoscale: true`. Also linted and rendered in CI. |
+| `rbac-member.yaml` | Real cluster: lets the team member manage ScaledObjects in `fedfleet` (see below). |
+
+## Install KEDA (pinned)
+
+```bash
+helm repo add kedacore https://kedacore.github.io/charts && helm repo update kedacore
+helm install keda kedacore/keda --version 2.21.1 -n keda --create-namespace --wait --timeout 10m
+kubectl api-resources | grep scaledobjects     # keda.sh/v1alpha1
+```
+
+2.21.1 was the newest release on 2 Dec 2026 (no breaking changes; 2.21.0's three breaking changes
+concern service-account-token audiences, Temporal and Azure Pipelines, not an unauthenticated
+`metrics-api` trigger). Its release notes say its dependencies keep Kubernetes 1.36; it ran without
+problems on k3s v1.37.2. On k3d the first install took 8 to 9 minutes (image downloads); the operator
+restarted once while starting, then stayed up.
+
+## Try it on k3d
+
+```bash
+kubectl -n fedfleet-test apply -f deploy/k8s/keda/demand-stub.yaml
+helm upgrade fft deploy/helm/fedfleet -n fedfleet-test --reset-values -f deploy/k8s/keda/values-k3d.yaml --wait
+kubectl -n fedfleet-test patch configmap demand --type merge -p '{"data":{"demand.json":"{\"wanted\": 0}"}}'
+kubectl -n fedfleet-test get scaledobject,hpa,pods -l fedfleet.io/site=site2 -w
+# back to normal:
+helm upgrade fft deploy/helm/fedfleet -n fedfleet-test --reset-values --wait
+kubectl -n fedfleet-test delete -f deploy/k8s/keda/demand-stub.yaml
+```
+
+A ConfigMap edit reaches the mounted file only at the kubelet's next sync: on k3d 11 to 76 s. Time
+KEDA from when the stub serves the new value, not from the edit.
+
+## What was measured (k3d, 2 Dec 2026)
+
+Seconds after the stub served the new value; pollingInterval 10, cooldownPeriod 120.
+
+| | Down 1 | Down 2 | Down 3 | Up 1 | Up 2 | Up 3 |
+|---|---|---|---|---|---|---|
+| pod gone / pod Ready | 123 | 119 | 123 | 2 | 2 | 5 |
+| SuperLink shows 2 / 3 sites online | 125 | 122 | 125 | 10 | 10 | 8 |
+
+- Down is the cooldown plus up to one poll; up is fast because the image is already on the node.
+- A run submitted while site 2 was at zero, with `min-nodes=3`, neither failed nor trained: it
+  waited in `running`. When demand came back, the same run trained 3 rounds with 3 of 3 replies and
+  finished `completed` (0.2030 / 0.2485 / 0.2636). Scale-to-zero delays a run, it does not break it.
+  How long such a run would wait without demand was not tested (watched for 3 and 6 minutes).
+- A run after scale-up: 3 of 3 replies, 0.2030 / 0.2485 / 0.2636, as without KEDA.
+
+## On the real cluster (Rohaan)
+
+1. Install KEDA as above (cluster admin).
+2. `sudo k3s kubectl apply -f deploy/k8s/keda/rbac-member.yaml`. The KEDA chart leaves
+   `rbac.aggregateToDefaultRoles` at `false`, so the built-in `admin` role in `access-member.yaml` has
+   no `keda.sh` rights. Checked on k3d with the same two files:
+   `kubectl auth can-i create scaledobjects.keda.sh -n fedfleet --as=system:serviceaccount:fedfleet:hashim`
+   is `no` without `rbac-member.yaml` (while `create deployments` is `yes`) and `yes` with it. The
+   alternative, `--set rbac.aggregateToDefaultRoles=true`, grants `keda.sh` in every namespace.
+3. A demand URL that returns `{"wanted": N}` (control API or Prometheus); not the stub. If it sits
+   behind a NetworkPolicy, allow ingress from the `keda` namespace (the operator calls it).
+4. Set `keda.enabled: true`, `keda.demandUrl` and `autoscale: true` on the sites to scale.
+
+Turning it off: drop `autoscale` (or `keda.enabled`) and `helm upgrade`; the ScaledObject is removed and
+the Deployment gets `replicas: 1` back (checked on k3d).

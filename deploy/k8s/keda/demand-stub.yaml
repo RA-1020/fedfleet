@@ -1,0 +1,65 @@
+# k3d ONLY (task 8.2): a demand signal set by hand, read by KEDA's metrics-api trigger.
+#   kubectl -n fedfleet-test apply -f deploy/k8s/keda/demand-stub.yaml
+#   kubectl -n fedfleet-test patch configmap demand --type merge -p '{"data":{"demand.json":"{\"wanted\": 1}"}}'
+# Serves /demand.json from the ConfigMap with python -m http.server in the FedFleet image (no new
+# image), under Pod Security "restricted". A ConfigMap change reaches the mounted file only at the
+# kubelet's next sync (up to about a minute), so time KEDA from when the served value changes.
+# On the real cluster the demand comes from the control API or Prometheus (Rohaan), not from this.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demand
+data:
+  demand.json: '{"wanted": 0}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demand
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: demand }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: demand }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: http
+          image: fedfleet:dev
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "http.server", "8080", "--directory", "/demand"]
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /demand.json, port: 8080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits:   { cpu: 100m, memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: demand, mountPath: /demand, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: demand, configMap: { name: demand } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demand
+spec:
+  selector: { app.kubernetes.io/name: demand }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080 }

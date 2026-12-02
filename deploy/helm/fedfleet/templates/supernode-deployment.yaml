@@ -5,7 +5,11 @@ kind: Deployment
 metadata:
   name: {{ $.Release.Name }}-supernode-{{ .name }}
 spec:
+  {{- if not .autoscale }}
   replicas: 1
+  {{- end }}
+  {{- /* 8.2: with autoscale, KEDA owns the replica count; writing it here would make every
+  helm upgrade fight KEDA (scale a site at zero back to 1). */}}
   selector:
     matchLabels:
       app.kubernetes.io/name: supernode
