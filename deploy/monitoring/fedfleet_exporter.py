@@ -16,6 +16,7 @@ import argparse
 import glob
 import json
 import os
+import ssl
 import subprocess
 import sys
 import threading
@@ -252,9 +253,35 @@ def services_text(services=SERVICES, run=subprocess.run) -> str:
     return "\n".join(head + lines) + "\n"
 
 
+def cert_text(addr: tuple[str, int] | None, now: float | None = None, run=subprocess.run) -> str:
+    """Expiry of the certificate the cluster's SuperLink is serving (task 2.7).
+
+    cert-manager renews the certificate 10 days before it expires, but the SuperLink reads it only
+    at start-up, so the served certificate keeps counting down until the next restart. The
+    certificate is read from the handshake without checking it, and its end date is parsed by
+    openssl (the exporter runs on the system Python, without the cryptography package). Nothing
+    is reported if the address is not set or the SuperLink cannot be reached."""
+    if addr is None:
+        return ""
+    try:
+        pem = ssl.get_server_certificate(addr, timeout=5)
+        r = run(["openssl", "x509", "-noout", "-enddate"], input=pem, capture_output=True, text=True, timeout=5)
+        end = ssl.cert_time_to_seconds(r.stdout.strip().split("=", 1)[1])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return ""
+    now = time.time() if now is None else now
+    return ("# HELP fedfleet_cluster_superlink_cert_expiry_timestamp_seconds end of validity of the certificate "
+            "the cluster SuperLink serves\n"
+            "# TYPE fedfleet_cluster_superlink_cert_expiry_timestamp_seconds gauge\n"
+            f"fedfleet_cluster_superlink_cert_expiry_timestamp_seconds {float(end)!r}\n"
+            "# HELP fedfleet_cluster_superlink_cert_days_left days until that certificate expires\n"
+            "# TYPE fedfleet_cluster_superlink_cert_days_left gauge\n"
+            f"fedfleet_cluster_superlink_cert_days_left {round((end - now) / 86400, 3)!r}\n")
+
+
 class Collector:
-    def __init__(self, patterns: list[str], rates: dict | None):
-        self.patterns, self.rates = patterns, rates
+    def __init__(self, patterns: list[str], rates: dict | None, cert_addr: tuple[str, int] | None = None):
+        self.patterns, self.rates, self.cert_addr = patterns, rates, cert_addr
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
 
@@ -268,7 +295,8 @@ class Collector:
                         self.runs[key] = Run(path, run_name(path))
             for r in self.runs.values():
                 r.poll(self.rates)
-            return render(list(self.runs.values())) + services_text() + elastic_text() + snapshot_text()
+            return (render(list(self.runs.values())) + services_text() + elastic_text() + snapshot_text()
+                    + cert_text(self.cert_addr))
 
 
 def main() -> None:
@@ -276,9 +304,14 @@ def main() -> None:
     p.add_argument("--listen", default="127.0.0.1:9101", help="host:port; on the VM use the Tailscale address")
     p.add_argument("--glob", action="append", help="rounds.jsonl pattern (repeatable)")
     p.add_argument("--rates", default=str(Path(__file__).resolve().parent.parent / "rates.toml"))
+    p.add_argument("--cluster-superlink", help="host:port of the cluster SuperLink, to report its certificate expiry")
     a = p.parse_args()
     rates = load_rates(a.rates) if Path(a.rates).exists() else None
-    col = Collector(a.glob or DEFAULT_GLOBS, rates)
+    cert_addr = None
+    if a.cluster_superlink:
+        h, prt = a.cluster_superlink.rsplit(":", 1)
+        cert_addr = (h, int(prt))
+    col = Collector(a.glob or DEFAULT_GLOBS, rates, cert_addr)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):

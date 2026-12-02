@@ -45,7 +45,17 @@ a client trusting only the root completes the TLS handshake with the running Sup
 by full service name, and a client trusting another root is refused; after the Secret is deleted,
 cert-manager issues a new certificate, and after a restart the SuperLink serves it.
 
-## On the real cluster (after the CI job passes)
+## On the real cluster
+
+Live since 2 December 2026 (release revision 4): cert-manager v1.21.3 installed; intermediate
+signed for 180 days (to 31 May 2027; the root is valid to October 2027); the SuperLink serves a
+30-day certificate from it. Checked: `tls.crt` holds 2 certificates and `ca.crt` is the root; the
+SuperLink's own control port answered `flwr supernode ls` through `/tls/ca.pem`; from the Mac,
+`fedfleet-agg:30092` completed the TLS handshake against `certificates/ca.pem`. The exporter
+reports the served certificate's days left and two alerts fire when a restart is due
+(under 9 days) or urgent (under 2 days).
+
+Steps, as they were run:
 
 1. Install cert-manager (cluster admin):
    `helm upgrade --install cert-manager jetstack/cert-manager --version v1.21.3 -n cert-manager --create-namespace --set crds.enabled=true --wait`
