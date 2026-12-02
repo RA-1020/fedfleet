@@ -101,3 +101,35 @@ groups:
         annotations:
           summary: "The cluster SuperLink's certificate expires in {{ $value | printf \"%.1f\" }} days"
           description: "Sites will refuse the SuperLink when it expires. Restart it now between runs (kubectl -n fedfleet rollout restart deploy/fedfleet-superlink) and check kubectl -n fedfleet get certificate."
+
+      # 15.6: security updates install daily by themselves, but nothing on the aggregator restarts
+      # or reboots by itself, so a run is never cut short. These ask for it to be done by hand,
+      # between runs (deploy/patching/README.md). The status file is refreshed hourly.
+      - alert: FedFleetRestartPending
+        expr: fedfleet_host_service_restart_pending == 1
+        for: 2d
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} has run on replaced library code for over 2 days"
+          description: "An upgrade replaced a library it uses; it keeps the old copy until restarted. Between runs: sudo systemctl restart {{ $labels.service }}"
+      - alert: FedFleetRebootRequired
+        expr: fedfleet_host_reboot_required == 1
+        for: 3d
+        labels: {severity: warning}
+        annotations:
+          summary: "The aggregator has waited over 3 days for a reboot after an update"
+          description: "Usually a new kernel. Reboot between runs (sudo reboot); every FedFleet service starts at boot, and the Mac sites reconnect by themselves."
+      - alert: FedFleetSecurityUpdatesPending
+        expr: fedfleet_host_security_updates_pending > 0
+        for: 2d
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} security update(s) on the aggregator have waited over 2 days"
+          description: "Unattended upgrades should install them within a day. Check sudo tail /var/log/unattended-upgrades/unattended-upgrades.log"
+      - alert: FedFleetPatchStatusStale
+        expr: fedfleet_host_patch_status_age_seconds > 10800
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "The patch status has not been checked for {{ $value | humanizeDuration }}"
+          description: "fedfleet-patch-status.timer should run hourly. Check systemctl status fedfleet-patch-status.service."
