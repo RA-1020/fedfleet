@@ -125,11 +125,13 @@ tests:
               summary: "The SuperLink state snapshot has not run for 910 s"
               description: "fedfleet-state-snapshot.timer should copy the state database every 5 min for the cold standby. Check systemctl status fedfleet-state-snapshot.service; until it runs, a failover would restore an older site registry."
 
-  # 2.7: days left on the cluster SuperLink's served certificate, falling from 10 to 8.
-  - interval: 30m
+  # 2.7: days left on the cluster SuperLink's served certificate: 9.1 for the first hour (above the
+  # threshold), then 8.9. Samples every 5 min, as Prometheus forgets a series after 5 min without
+  # one (the exporter itself is scraped every 15 s).
+  - interval: 5m
     input_series:
       - series: 'fedfleet_cluster_superlink_cert_days_left'
-        values: '10 9.5 9 8.98 8.96 8.94 8.92'
+        values: '9.1x12 8.9x30'
     alert_rule_test:
       - eval_time: 1h
         alertname: FedFleetClusterCertRestartDue
