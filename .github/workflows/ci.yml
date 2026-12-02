@@ -57,12 +57,22 @@ jobs:
 
   shell:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: shellcheck --severity=warning scripts/*.sh deploy/*/*.sh
+      # Prometheus alert rules and their unit tests (promtool from the Prometheus 3.5.0 release,
+      # checked against its published SHA-256).
+      - name: Alert rules
+        run: |
+          curl -sSL -o /tmp/prom.tgz https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz
+          echo "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a  /tmp/prom.tgz" | sha256sum -c -
+          tar -xzf /tmp/prom.tgz -C /tmp prometheus-3.5.0.linux-amd64/promtool
+          cd deploy/monitoring
+          /tmp/prometheus-3.5.0.linux-amd64/promtool check rules fedfleet-alerts.yml
+          /tmp/prometheus-3.5.0.linux-amd64/promtool test rules fedfleet-alerts.test.yml
 
   federation:
     # Integration test (15.2): a real 3-site federation on the runner, plain and SecAgg+, on
