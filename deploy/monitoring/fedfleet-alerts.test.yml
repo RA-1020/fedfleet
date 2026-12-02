@@ -147,12 +147,14 @@ tests:
         alertname: FedFleetClusterCertExpiring
         exp_alerts: []
 
-  # 15.6: hourly patch status. The SuperLink waits for a restart from hour 0, a reboot is pending
+  # 15.6: hourly patch status. The SuperLink (and dbus, which must not alert) wait for a restart from hour 0, a reboot is pending
   # from hour 0, and one security update waits from hour 30; the status file stops updating
   # (its age grows from 0) after hour 70. Samples every 5 min.
   - interval: 5m
     input_series:
       - series: 'fedfleet_host_service_restart_pending{service="fedfleet-superlink"}'
+        values: '1x1000'
+      - series: 'fedfleet_host_service_restart_pending{service="dbus"}'
         values: '1x1000'
       - series: 'fedfleet_host_reboot_required'
         values: '1x1000'

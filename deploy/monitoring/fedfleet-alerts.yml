@@ -105,8 +105,11 @@ groups:
       # 15.6: security updates install daily by themselves, but nothing on the aggregator restarts
       # or reboots by itself, so a run is never cut short. These ask for it to be done by hand,
       # between runs (deploy/patching/README.md). The status file is refreshed hourly.
+      # Only FedFleet's units count for the restart alert: needrestart still restarts the other
+      # services itself, except a few it never restarts (dbus, systemd's own), which wait for the
+      # next reboot.
       - alert: FedFleetRestartPending
-        expr: fedfleet_host_service_restart_pending == 1
+        expr: fedfleet_host_service_restart_pending{service=~"fedfleet-.*"} == 1
         for: 2d
         labels: {severity: warning}
         annotations:
