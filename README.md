@@ -252,12 +252,20 @@ A checkpoint (`latest_checkpoint.pt`) is written after every round. Restart with
 ## Layout
 
 ```
-fedfleet/model.py        tiny ViT: backbone (frozen) + task head (exchanged)
-fedfleet/data.py         RadioML -> spectrograms, Dirichlet split, synthetic fallback
-fedfleet/task.py         local train / evaluate
-fedfleet/client_app.py   node service (N)
-fedfleet/server_app.py   aggregation service (Σ)
-fedfleet/comms.py        FedAvg + communication metrics + checkpoints
-scripts/                 pre-training, byte counts, local deployment, dropout demo
-deploy/                  Docker and Flower CLI configuration
+fedfleet/          the Python package
+  model.py           tiny ViT: backbone (frozen) + task head (exchanged)
+  data.py            RadioML -> spectrograms, Dirichlet split, synthetic fallback
+  task.py            local train / evaluate
+  client_app.py      node service (N)
+  server_app.py      aggregation service (Σ)
+  comms.py           FedAvg + communication metrics + checkpoints
+  cost.py            provider and customer cost per round
+tests/             unit and integration tests
+scripts/           cloud up and down, runs, drills, experiments, reports, checks
+deploy/            one folder per service or platform (Helm chart in deploy/helm/fedfleet/)
+results/           experiment results with manifests, and figures
+docs/              release checklist, tagging standard, decision records
 ```
+
+Why there is no top-level `charts/`, `operator/` or `web/`: see
+[docs/decisions/0001-repository-layout.md](docs/decisions/0001-repository-layout.md).
