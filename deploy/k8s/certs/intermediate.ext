@@ -1,0 +1,17 @@
+# The FedFleet cluster intermediate CA (task 2.7), signed by the root CA on the operator's Mac.
+# Name constraints are DNS only: gRPC's TLS library (BoringSSL) refuses every connection when an
+# intermediate carries IP-address constraints ("unsupported name constraint type"), tested
+# 2 Dec 2026. DNS constraints are enforced: a certificate for any other name is refused.
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
+nameConstraints = critical, @permitted
+[permitted]
+permitted;DNS.0 = localhost
+permitted;DNS.1 = fedfleet-superlink
+permitted;DNS.2 = fedfleet-agg
+permitted;DNS.3 = tail5de149.ts.net
+permitted;DNS.4 = fedfleet
+permitted;DNS.5 = fedfleet.svc
+permitted;DNS.6 = fedfleet.svc.cluster.local

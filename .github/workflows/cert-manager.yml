@@ -1,0 +1,36 @@
+name: cert-manager
+# Task 2.7: cert-manager on kind (Kubernetes 1.37) issuing the SuperLink certificate from the
+# FedFleet intermediate CA, before anything is installed on the real cluster.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - deploy/k8s/certs/**
+      - deploy/helm/fedfleet/templates/certificate.yaml
+      - deploy/helm/fedfleet/templates/superlink-deployment.yaml
+      - scripts/ci_certmanager.sh
+      - .github/workflows/cert-manager.yml
+permissions:
+  contents: read
+concurrency:
+  group: cert-manager-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  cert-manager:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.1
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          cluster_name: chart-testing
+      - name: Build the image
+        run: docker build -f deploy/local/Dockerfile -t fedfleet:ci .
+      - name: cert-manager, intermediate CA, SuperLink TLS handshake and renewal
+        run: KIND_CLUSTER=chart-testing scripts/ci_certmanager.sh
