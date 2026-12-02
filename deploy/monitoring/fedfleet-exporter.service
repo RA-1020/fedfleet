@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 User=ubuntu
 # Tailscale address only, like the aggregator: never reachable from the public internet.
-ExecStart=/usr/bin/python3 /home/ubuntu/fedfleet/deploy/monitoring/fedfleet_exporter.py --listen 100.69.230.89:9101
+ExecStart=/usr/bin/python3 /home/ubuntu/fedfleet/deploy/monitoring/fedfleet_exporter.py --listen 100.69.230.89:9101 --cluster-superlink 100.69.230.89:30092
 Restart=always
 RestartSec=5
 

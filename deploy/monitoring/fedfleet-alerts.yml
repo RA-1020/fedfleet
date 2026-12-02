@@ -83,3 +83,21 @@ groups:
         annotations:
           summary: "The SuperLink state snapshot has not run for {{ $value }} s"
           description: "fedfleet-state-snapshot.timer should copy the state database every 5 min for the cold standby. Check systemctl status fedfleet-state-snapshot.service; until it runs, a failover would restore an older site registry."
+
+      # 2.7: cert-manager renews the cluster SuperLink's certificate 10 days before it expires, but
+      # the SuperLink only reads it at start-up. Under 9 days left means a renewed certificate is
+      # waiting for a restart; under 2 days, sites will soon refuse the SuperLink.
+      - alert: FedFleetClusterCertRestartDue
+        expr: fedfleet_cluster_superlink_cert_days_left < 9
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The cluster SuperLink serves a certificate with {{ $value | printf \"%.1f\" }} days left"
+          description: "cert-manager has renewed it; restart between runs so the new one is served: kubectl -n fedfleet rollout restart deploy/fedfleet-superlink"
+      - alert: FedFleetClusterCertExpiring
+        expr: fedfleet_cluster_superlink_cert_days_left < 2
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "The cluster SuperLink's certificate expires in {{ $value | printf \"%.1f\" }} days"
+          description: "Sites will refuse the SuperLink when it expires. Restart it now between runs (kubectl -n fedfleet rollout restart deploy/fedfleet-superlink) and check kubectl -n fedfleet get certificate."

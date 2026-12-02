@@ -18,8 +18,8 @@ image:
 
 tls:
   enabled: true              # Secrets superlink-tls (server.pem, server.key, ca.pem) and site-2-auth
-  certManager:               # 2.7: switched on only after the CI test and the intermediate exist
-    enabled: false
+  certManager:               # 2.7: live since 2 Dec 2026 (deploy/k8s/certs/README.md)
+    enabled: true
     extraDnsNames: [localhost, fedfleet-agg, fedfleet-agg.tail5de149.ts.net]
     ipAddresses: [100.69.230.89, 127.0.0.1]
 
