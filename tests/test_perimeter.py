@@ -1,4 +1,4 @@
-"""scripts/perimeter_check.py on the rules captured from the aggregator on 1 Dec 2026."""
+"""scripts/perimeter_check.py on the rules captured from the aggregator on 1 Dec 2026 (plus 9101, 2 Dec)."""
 import json
 import sys
 from pathlib import Path
@@ -16,6 +16,7 @@ LIVE = """-P INPUT ACCEPT
 -A INPUT -i lo -j ACCEPT
 -A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
 -A INPUT -s 10.42.0.0/16 -p tcp -m tcp --dport 6443 -j ACCEPT
+-A INPUT -s 10.42.0.0/16 -p tcp -m tcp --dport 9101 -j ACCEPT
 -A INPUT -j REJECT --reject-with icmp-host-prohibited
 """
 
