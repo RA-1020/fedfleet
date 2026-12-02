@@ -4,7 +4,8 @@
 #   KIND_CLUSTER=chart-testing scripts/ci_kind.sh
 # Assumes a kind cluster named $KIND_CLUSTER (default chart-testing) exists, kubectl points at it,
 # and the image fedfleet:ci is built (docker build -f deploy/local/Dockerfile -t fedfleet:ci .).
-# Uses values-ci.yaml (single node, no node selectors) and the namespace fedfleet-ci. The run is
+# Uses values-ci.yaml (single node, only the residency selector) and the namespace fedfleet-ci,
+# with the residency policy (deploy/k8s/policies/residency.yaml) enforced there. The run is
 # judged by rounds.jsonl, not by the Job status: every round must have all 3 sites replying and
 # round 2 must reach the known synthetic-data accuracy. Exit code 0 only if everything passes.
 set -euo pipefail
@@ -43,6 +44,37 @@ echo "== namespace $NS (Pod Security restricted)"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace "$NS" pod-security.kubernetes.io/enforce=restricted \
   pod-security.kubernetes.io/warn=restricted --overwrite
+
+echo "== residency policy (7.10): node label, policy, namespace enforced"
+kubectl label nodes --all fedfleet.io/residency=apac --overwrite
+kubectl apply -f deploy/k8s/policies/residency.yaml
+kubectl label namespace "$NS" fedfleet.io/residency-enforced=true --overwrite
+# A site pod without a residency label must be refused (server dry run; the pod passes Pod Security
+# "restricted", so a refusal comes from the policy). Retried: a new policy takes a moment to apply.
+probe() {
+  kubectl -n "$NS" apply --dry-run=server -f - 2>&1 <<'EOF' || true
+apiVersion: v1
+kind: Pod
+metadata:
+  name: residency-probe
+  labels: { app.kubernetes.io/name: supernode }
+spec:
+  securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+  containers:
+    - name: probe
+      image: fedfleet:ci
+      imagePullPolicy: Never
+      securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+EOF
+}
+out=""
+for _ in $(seq 1 15); do
+  out="$(probe)"
+  grep -q "no fedfleet.io/residency label" <<<"$out" && break
+  sleep 2
+done
+grep -q "no fedfleet.io/residency label" <<<"$out" || { echo "!! residency policy not enforced: $out"; exit 1; }
+echo "   a site pod without residency is refused"
 
 echo "== install chart"
 helm upgrade --install fft deploy/helm/fedfleet -n "$NS" --reset-values \
