@@ -71,9 +71,14 @@ Seconds after the stub served the new value; pollingInterval 10, cooldownPeriod 
    `kubectl auth can-i create scaledobjects.keda.sh -n fedfleet --as=system:serviceaccount:fedfleet:hashim`
    is `no` without `rbac-member.yaml` (while `create deployments` is `yes`) and `yes` with it. The
    alternative, `--set rbac.aggregateToDefaultRoles=true`, grants `keda.sh` in every namespace.
-3. A demand URL that returns `{"wanted": N}` (control API or Prometheus); not the stub. If it sits
-   behind a NetworkPolicy, allow ingress from the `keda` namespace (the operator calls it).
-4. Set `keda.enabled: true`, `keda.demandUrl` and `autoscale: true` on the sites to scale.
+3. The demand URL is the exporter on the aggregator, `http://100.69.230.89:9101/demand.json`
+   (Rohaan, 2 Dec). Site 2's pod runs on the Azure VM, which the elasticity controller starts for
+   queued work and deallocates when idle, so the pod is wanted exactly while that VM is running or
+   starting: `{"wanted": 1}`, else `0`. The controller decides about the machine and KEDA follows
+   it with the pod; they never pull against each other. If the controller's state is missing or
+   more than 120 s old the exporter answers 503 and KEDA leaves the replica count as it is. The
+   host firewall admits port 9101 from the pod network only (`deploy/perimeter/`).
+4. `values-real.yaml` sets `keda.enabled: true`, that URL and `autoscale: true` on site 2.
 
 Turning it off: drop `autoscale` (or `keda.enabled`) and `helm upgrade`; the ScaledObject is removed and
 the Deployment gets `replicas: 1` back (checked on k3d).

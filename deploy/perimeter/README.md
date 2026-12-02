@@ -32,7 +32,8 @@ tailscaled (`ts-input`) insert at run time are left out, because those programs 
 Oracle host firewall, in order: everything from the tailnet interface; replies to connections
 the VM opened; ICMP; loopback; new SSH connections on port 22 from any address; the k3s API
 (6443) from the pod network 10.42.0.0/16 only, added so that pods such as Chaos Mesh can reach
-the API server; everything else is rejected.
+the API server; the exporter (9101) from the pod network only, added on 2 December 2026 so that
+KEDA can read `/demand.json` (task 8.2; the exporter only serves metrics and that document); everything else is rejected.
 
 Azure NSG: one rule of our own, `tailscale-peer-relay`, allowing UDP 40000 inbound for
 Tailscale's direct connections, from two public addresses only: the aggregator's and the Mac's.

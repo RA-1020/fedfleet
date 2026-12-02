@@ -38,10 +38,19 @@ networkPolicy:
   externalSites:
     - 100.115.211.106/32     # the Mac (sites 0 and 1), its Tailscale address
 
+# 8.2: site 2's pod follows its VM. The elasticity controller starts the Azure VM for queued work
+# and deallocates it when idle; the exporter on the aggregator serves {"wanted": 1} while the VM is
+# running or starting, else 0, and KEDA scales the pod between 0 and 1 to match, so no pod waits
+# on a node that is switched off. Renders only once KEDA is installed (deploy/k8s/keda/README.md).
+keda:
+  enabled: true
+  demandUrl: http://100.69.230.89:9101/demand.json
+
 numPartitions: 3
 sites:
   - name: site2
     partitionId: 2
+    autoscale: true
     nodeSelector: { fedfleet.io/site: site2 }
     residency: apac         # task 7.10; the Azure node is labelled fedfleet.io/residency=apac
     dataClaim: site2-data

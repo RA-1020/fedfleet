@@ -145,6 +145,8 @@ jobs:
           helm lint "$chart" -f deploy/k8s/keda/values-k3d.yaml
           helm template t "$chart" -f deploy/k8s/keda/values-k3d.yaml --api-versions keda.sh/v1alpha1 | grep -q "kind: ScaledObject"
           if helm template t "$chart" -f deploy/k8s/keda/values-k3d.yaml | grep -q "kind: ScaledObject"; then echo "ScaledObject rendered without keda.sh API"; exit 1; fi
+          # 8.2 on the real cluster: site 2 follows its VM through the exporter's /demand.json
+          helm template t "$chart" -f "$chart/values-real.yaml" --api-versions keda.sh/v1alpha1 | grep -q "url: \"http://100.69.230.89:9101/demand.json\""
 
   kind:
     # Integration test on Kubernetes (15.2): the chart on kind, restricted Pod Security,

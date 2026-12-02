@@ -287,6 +287,30 @@ def patch_text(path: Path = PATCH_STATUS, now: float | None = None) -> str:
     return "\n".join(out) + "\n"
 
 
+DEMAND_MAX_AGE_S = 120    # the controller writes its state every 20 s; older means it has stopped
+
+
+def demand(path: Path = ELASTIC_STATE, now: float | None = None) -> tuple[int, dict]:
+    """KEDA's demand signal for the cluster's site 2 (task 8.2), served as /demand.json.
+
+    The elasticity controller owns the Azure VM: it starts it for queued work and deallocates it
+    when idle. Site 2's pod lives on that VM, so it is wanted exactly while the VM is running or
+    starting: {"wanted": 1}, else {"wanted": 0}, and KEDA scales the pod to match. If the
+    controller's state is missing or stale, the answer is 503, on which KEDA keeps the current
+    replica count rather than guessing."""
+    now = time.time() if now is None else now
+    try:
+        st = json.loads(path.read_text())
+        age = now - float(st["last_tick"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 503, {"error": "no elasticity controller state"}
+    if age > DEMAND_MAX_AGE_S:
+        return 503, {"error": f"elasticity controller state is {round(age)} s old"}
+    power = str(st.get("vm_power") or "unknown")
+    return 200, {"wanted": 1 if power in ("running", "starting") else 0, "vm_power": power,
+                 "queue_length": int(st.get("queue_length") or 0), "age_s": round(age, 1)}
+
+
 def cert_text(addr: tuple[str, int] | None, now: float | None = None, run=subprocess.run) -> str:
     """Expiry of the certificate the cluster's SuperLink is serving (task 2.7).
 
@@ -349,7 +373,17 @@ def main() -> None:
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.split("?")[0] != "/metrics":
+            path = self.path.split("?")[0]
+            if path == "/demand.json":       # 8.2: read by KEDA from the cluster (pod network)
+                code, doc = demand()
+                body = (json.dumps(doc) + "\n").encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path != "/metrics":
                 self.send_error(404)
                 return
             body = col.scrape().encode()
