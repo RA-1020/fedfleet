@@ -25,6 +25,9 @@ superlink:
 # `residency` (task 7.10: pod label and nodeSelector fedfleet.io/residency) and
 # `dataClaim` (a PVC with the site's data/ and backbone.pt, mounted read-only at ~/fedfleet).
 supernode:
+  # 4.7: keep two sites off one node (preferred = soft, required = hard, off = no rule). Only other
+  # sites' pods count, so a site's own rolling update is never blocked.
+  antiAffinity: preferred
   resources:
     requests: { cpu: 500m, memory: 1Gi }
     limits:   { cpu: "2", memory: 3Gi }
@@ -47,3 +50,9 @@ sites:
     partitionId: 2
     nodeSelector: { fedfleet.io/site: site2 }
     residency: apac
+
+# 4.7 image pre-pull: a DaemonSet on every site node pulls the FedFleet image before a site pod
+# needs it. Off by default; the pause image is pinned exactly.
+prepull:
+  enabled: false
+  pauseImage: registry.k8s.io/pause:3.10.2

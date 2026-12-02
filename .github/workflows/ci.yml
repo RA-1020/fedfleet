@@ -119,6 +119,9 @@ jobs:
           helm template t "$chart" --set tls.enabled=true --set networkPolicy.enabled=false > /dev/null
           helm lint "$chart" -f "$chart/values-ci.yaml"
           helm template t "$chart" -f "$chart/values-ci.yaml" > /dev/null
+          # 4.7: every pod-design value on (values-real has a dataClaim, so the data check renders)
+          helm lint "$chart" -f "$chart/values-real.yaml" --set supernode.antiAffinity=required --set prepull.enabled=true
+          helm template t "$chart" -f "$chart/values-real.yaml" --set supernode.antiAffinity=required --set prepull.enabled=true > /dev/null
 
   kind:
     # Integration test on Kubernetes (15.2): the chart on kind, restricted Pod Security,
