@@ -82,3 +82,33 @@ Seconds after the stub served the new value; pollingInterval 10, cooldownPeriod 
 
 Turning it off: drop `autoscale` (or `keda.enabled`) and `helm upgrade`; the ScaledObject is removed and
 the Deployment gets `replicas: 1` back (checked on k3d).
+
+## On the real cluster (2 Dec 2026)
+
+KEDA 2.21.1 was installed on the aggregator node (`--set nodeSelector."fedfleet\.io/role"=control`,
+so KEDA never lands on the Azure node, which is off most of the time) in about a minute, the
+operator restarting once while starting, as on k3d. `rbac-member.yaml` was applied (`can-i create
+scaledobjects.keda.sh -n fedfleet` as hashim: yes) and the chart upgraded to revision 5 with
+`values-real.yaml`. The preview diff against revision 4 held only the ScaledObject and the removal
+of `replicas: 1` from site 2's Deployment. With the VM deallocated, KEDA set site 2 to 0 at once
+(never active, so no cooldown). The demand URL was first fetched from a throw-away pod, through
+the new host firewall rule (9101 from 10.42.0.0/16).
+
+One cycle with the Azure VM, sampled every 5 s on the aggregator (UTC):
+
+| Step | Time | Since the change in demand |
+|---|---|---|
+| VM running (`scripts/cloud_up.sh`): `/demand.json` says `wanted: 1` | 16:42:59 | 0 s |
+| KEDA sets site 2 to 1 replica | 16:43:10 | 11 s |
+| Pod `Pending` while the Azure node boots and rejoins | to 16:43:58 | |
+| Data check (init container), then pod Running and Ready | 16:44:09 | 70 s |
+| VM deallocated (`scripts/cloud_down.sh`): `wanted: 0` | 16:46:06 | 0 s |
+| KEDA scales site 2 to 0 (cooldown 120 s from the last active poll) | 16:47:58 | 112 s |
+
+- Scale-up is dominated by the node coming back (about 55 s); KEDA's own share is one poll.
+- The pod left on a node that has gone stays `Terminating` until the node returns (the kubelet must
+  confirm the stop); it is removed by itself at the next VM start, as at 16:44:09 above. It holds
+  no replica: the Deployment is at 0.
+- Not yet tested on the real cluster: KEDA's behaviour when `/demand.json` answers 503 (controller
+  state missing or stale). The intended behaviour is that KEDA keeps the current replica count
+  while its scaler fails and no `fallback` is set; this is our reading of KEDA, not yet observed.
