@@ -146,3 +146,58 @@ tests:
       - eval_time: 3h
         alertname: FedFleetClusterCertExpiring
         exp_alerts: []
+
+  # 15.6: hourly patch status. The SuperLink waits for a restart from hour 0, a reboot is pending
+  # from hour 0, and one security update waits from hour 30; the status file stops updating
+  # (its age grows from 0) after hour 70. Samples every 5 min.
+  - interval: 5m
+    input_series:
+      - series: 'fedfleet_host_service_restart_pending{service="fedfleet-superlink"}'
+        values: '1x1000'
+      - series: 'fedfleet_host_reboot_required'
+        values: '1x1000'
+      - series: 'fedfleet_host_security_updates_pending'
+        values: '0x360 1x640'
+      - series: 'fedfleet_host_patch_status_age_seconds'
+        values: '0x840 0+300x160'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: FedFleetRestartPending
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: FedFleetRestartPending
+        exp_alerts:
+          - exp_labels: {severity: warning, service: fedfleet-superlink}
+            exp_annotations:
+              summary: "fedfleet-superlink has run on replaced library code for over 2 days"
+              description: "An upgrade replaced a library it uses; it keeps the old copy until restarted. Between runs: sudo systemctl restart fedfleet-superlink"
+      - eval_time: 71h
+        alertname: FedFleetRebootRequired
+        exp_alerts: []
+      - eval_time: 73h
+        alertname: FedFleetRebootRequired
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The aggregator has waited over 3 days for a reboot after an update"
+              description: "Usually a new kernel. Reboot between runs (sudo reboot); every FedFleet service starts at boot, and the Mac sites reconnect by themselves."
+      - eval_time: 77h
+        alertname: FedFleetSecurityUpdatesPending
+        exp_alerts: []
+      - eval_time: 79h
+        alertname: FedFleetSecurityUpdatesPending
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "1 security update(s) on the aggregator have waited over 2 days"
+              description: "Unattended upgrades should install them within a day. Check sudo tail /var/log/unattended-upgrades/unattended-upgrades.log"
+      - eval_time: 72h
+        alertname: FedFleetPatchStatusStale
+        exp_alerts: []
+      - eval_time: 74h
+        alertname: FedFleetPatchStatusStale
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "The patch status has not been checked for 3h 55m 0s"
+              description: "fedfleet-patch-status.timer should run hourly. Check systemctl status fedfleet-patch-status.service."

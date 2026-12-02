@@ -1,0 +1,8 @@
+[Unit]
+Description=FedFleet patch status: pending reboot, services on old libraries, waiting security updates (read-only)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/ubuntu/fedfleet/deploy/patching/patch_status.py
+Nice=10

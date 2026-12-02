@@ -1,0 +1,6 @@
+// /etc/apt/apt.conf.d/52fedfleet-unattended (task 15.6), installed by deploy/patching/install.sh.
+// Security updates install every day (Ubuntu's default, kept). The machine never reboots by
+// itself: a reboot ends any run in progress, so it is done by hand between runs when the
+// FedFleetRebootRequired alert fires.
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";

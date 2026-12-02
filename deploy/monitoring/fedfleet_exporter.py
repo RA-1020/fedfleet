@@ -185,6 +185,7 @@ SERVICES = ("fedfleet-superlink", "fedfleet-control-api", "fedfleet-backup", "cl
             "fedfleet-watchdog.timer", "fedfleet-elastic", "fedfleet-state-snapshot.timer")   # a timer is "active" while it is scheduled
 ELASTIC_STATE = Path.home() / "fedfleet-elastic" / "state.json"
 STATE_SNAPSHOT = Path.home() / "fedfleet-state-backup" / "state_snapshot.json"
+PATCH_STATUS = Path("/var/lib/fedfleet/patch-status.json")    # deploy/patching/patch_status.py (15.6)
 
 
 def snapshot_text(path: Path = STATE_SNAPSHOT, now: float | None = None) -> str:
@@ -253,6 +254,39 @@ def services_text(services=SERVICES, run=subprocess.run) -> str:
     return "\n".join(head + lines) + "\n"
 
 
+def patch_text(path: Path = PATCH_STATUS, now: float | None = None) -> str:
+    """What patching has left to do on the aggregator (task 15.6), from the hourly status file;
+    nothing if the file is absent. Services still running old library code are listed one by
+    one, because needrestart no longer restarts FedFleet's own units by itself."""
+    try:
+        st = json.loads(path.read_text())
+        checked = float(st["checked"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    now = time.time() if now is None else now
+    pending = [str(x) for x in st.get("restart_pending") or []]
+    out = []
+
+    def gauge(name, help_, value, labels=""):
+        if not any(line == f"# TYPE {name} gauge" for line in out):
+            out.extend([f"# HELP {name} {help_}", f"# TYPE {name} gauge"])
+        out.append(f"{name}{labels} {float(value)!r}")
+
+    gauge("fedfleet_host_patch_status_age_seconds", "seconds since the patch status was last checked",
+          round(now - checked, 3))
+    gauge("fedfleet_host_reboot_required", "1 if installed updates (usually a kernel) wait for a reboot",
+          1.0 if st.get("reboot_required") else 0.0)
+    gauge("fedfleet_host_restart_pending", "services still running code from before a library upgrade",
+          len(pending))
+    for svc in pending:
+        gauge("fedfleet_host_service_restart_pending", "1 for each service waiting for a restart after an upgrade",
+              1.0, f'{{service="{_esc(svc)}"}}')
+    if st.get("security_updates") is not None:
+        gauge("fedfleet_host_security_updates_pending", "security updates not yet installed",
+              float(st["security_updates"]))
+    return "\n".join(out) + "\n"
+
+
 def cert_text(addr: tuple[str, int] | None, now: float | None = None, run=subprocess.run) -> str:
     """Expiry of the certificate the cluster's SuperLink is serving (task 2.7).
 
@@ -296,7 +330,7 @@ class Collector:
             for r in self.runs.values():
                 r.poll(self.rates)
             return (render(list(self.runs.values())) + services_text() + elastic_text() + snapshot_text()
-                    + cert_text(self.cert_addr))
+                    + patch_text() + cert_text(self.cert_addr))
 
 
 def main() -> None:
