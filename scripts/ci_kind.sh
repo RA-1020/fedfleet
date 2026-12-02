@@ -101,4 +101,12 @@ if abs(final - want) > tol:
     fail(f"round {rounds} accuracy {final:.4f}, expected {want} +/- {tol}")
 print("   " + " / ".join(f"{r['global_acc']:.4f}" for r in rows) + f", {sites}/{sites} replies each round")
 PY
+
+echo "== cluster teardown (13.7): plan, then remove, then nothing may be left"
+LOCAL=1 NS="$NS" RELEASE=fft scripts/teardown_cluster.sh || exit 1
+LOCAL=1 NS="$NS" RELEASE=fft ARCHIVE_DIR="${RUNNER_TEMP:-/tmp}/k8s-archive" scripts/teardown_cluster.sh --yes || exit 1
+ls "${RUNNER_TEMP:-/tmp}"/k8s-archive/*.tar.gz >/dev/null || { echo "!! no run archive written"; exit 1; }
+tar tzf "${RUNNER_TEMP:-/tmp}"/k8s-archive/*.tar.gz | grep -q "rounds.jsonl" || { echo "!! the archive has no rounds.jsonl"; exit 1; }
+left=$(kubectl -n "$NS" get deploy,svc,pvc -o name 2>/dev/null)
+[ -z "$left" ] || { echo "!! left after teardown: $left"; exit 1; }
 echo "ok"

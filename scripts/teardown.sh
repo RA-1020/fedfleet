@@ -4,6 +4,7 @@
 # stop the test federation (scripts/cloud_down.sh). Prints how long each step took.
 #   scripts/teardown.sh fedfleet-runs-<name>
 # The Oracle aggregator itself stays up (Always Free); its runs remain on disk and in Blob storage.
+# The Kubernetes objects are removed separately by scripts/teardown_cluster.sh (plan first, then --yes).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 RUN="${1:?usage: scripts/teardown.sh fedfleet-runs-<name>}"
