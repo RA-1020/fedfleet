@@ -5,7 +5,17 @@ image:
 
 tls:
   enabled: false             # values-tls.yaml turns it on
-  serverSecret: superlink-tls
+  serverSecret: superlink-tls  # made by hand: server.pem, server.key, ca.pem
+  # 2.7: instead, cert-manager issues the SuperLink certificate from the intermediate CA in the
+  # Secret named by issuerCA (deploy/k8s/certs/README.md), into <release>-superlink-cm; the service
+  # names are added automatically. Needs cert-manager installed (its CRDs) when enabled.
+  certManager:
+    enabled: false
+    issuerCA: fedfleet-intermediate-ca   # name of the Secret holding the intermediate CA
+    duration: 720h           # 30 days
+    renewBefore: 240h        # renewed 10 days before expiry; the SuperLink reads it at start-up
+    extraDnsNames: []
+    ipAddresses: []
 
 superlink:
   nodeSelector:

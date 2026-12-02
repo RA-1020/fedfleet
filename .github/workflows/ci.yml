@@ -122,6 +122,9 @@ jobs:
           # 4.7: every pod-design value on (values-real has a dataClaim, so the data check renders)
           helm lint "$chart" -f "$chart/values-real.yaml" --set supernode.antiAffinity=required --set prepull.enabled=true
           helm template t "$chart" -f "$chart/values-real.yaml" --set supernode.antiAffinity=required --set prepull.enabled=true > /dev/null
+          # 2.7: the SuperLink certificate from cert-manager (renders the Issuer and Certificate)
+          helm lint "$chart" -f "$chart/values-real.yaml" --set tls.certManager.enabled=true
+          helm template t "$chart" -f "$chart/values-real.yaml" --set tls.certManager.enabled=true | grep -q "kind: Certificate"
 
   kind:
     # Integration test on Kubernetes (15.2): the chart on kind, restricted Pod Security,

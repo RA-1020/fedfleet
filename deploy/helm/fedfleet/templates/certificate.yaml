@@ -1,0 +1,43 @@
+{{- if and .Values.tls.enabled .Values.tls.certManager.enabled }}
+# 2.7: the SuperLink's certificate, issued in-cluster by cert-manager from the FedFleet
+# intermediate CA (Secret {{ .Values.tls.certManager.issuerCA }}, made by
+# deploy/k8s/certs/intermediate.sh). The root CA stays on the operator's Mac.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Release.Name }}-intermediate
+spec:
+  ca:
+    secretName: {{ .Values.tls.certManager.issuerCA }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-superlink
+spec:
+  secretName: {{ .Release.Name }}-superlink-cm
+  duration: {{ .Values.tls.certManager.duration }}
+  renewBefore: {{ .Values.tls.certManager.renewBefore }}
+  commonName: {{ .Release.Name }}-superlink
+  dnsNames:
+    - {{ .Release.Name }}-superlink
+    - {{ .Release.Name }}-superlink.{{ .Release.Namespace }}
+    - {{ .Release.Name }}-superlink.{{ .Release.Namespace }}.svc
+    - {{ .Release.Name }}-superlink.{{ .Release.Namespace }}.svc.cluster.local
+    {{- range .Values.tls.certManager.extraDnsNames }}
+    - {{ . }}
+    {{- end }}
+  {{- with .Values.tls.certManager.ipAddresses }}
+  ipAddresses:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [server auth, digital signature]
+  issuerRef:
+    name: {{ .Release.Name }}-intermediate
+    kind: Issuer
+    group: cert-manager.io
+{{- end }}

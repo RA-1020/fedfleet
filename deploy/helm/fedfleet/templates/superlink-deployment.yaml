@@ -89,6 +89,15 @@ spec:
         {{- if .Values.tls.enabled }}
         - name: tls
           secret:
+            {{- if .Values.tls.certManager.enabled }}
+            # cert-manager writes tls.crt (certificate + intermediate), tls.key and ca.crt
+            secretName: {{ .Release.Name }}-superlink-cm
+            items:
+              - { key: tls.crt, path: server.pem }
+              - { key: tls.key, path: server.key }
+              - { key: ca.crt, path: ca.pem }
+            {{- else }}
             secretName: {{ .Values.tls.serverSecret }}
+            {{- end }}
             defaultMode: 0440
         {{- end }}
