@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Dependency updates for FedFleet (task 15.6). Pins the image's base by digest and every GitHub Action by commit; groups routine updates weekly.",
+  "description": "Dependency updates for FedFleet (task 15.6). Pins the image's base by digest and every GitHub Action by commit; also tracks the CI tool versions written into workflows and scripts (promtool, Helm, kind, cert-manager); groups routine updates weekly.",
   "extends": [
     "config:recommended",
     "docker:pinDigests",
@@ -43,7 +43,8 @@
     {
       "description": "Helm in CI stays on the major version the cluster admin uses (v3 on the aggregator); Helm 4 is a deliberate, manual upgrade.",
       "matchPackageNames": [
-        "helm"
+        "helm",
+        "helm/helm"
       ],
       "matchUpdateTypes": [
         "major"
@@ -59,6 +60,76 @@
         "major"
       ],
       "enabled": false
+    },
+    {
+      "description": "CI tool versions (Helm, kind): one weekly PR.",
+      "matchDepNames": [
+        "helm/helm",
+        "kubernetes-sigs/kind"
+      ],
+      "groupName": "CI tools"
+    },
+    {
+      "description": "cert-manager and promtool each in their own PR: a cert-manager bump must also be applied to the cluster by hand, and a promtool bump needs its new SHA-256 pasted into ci.yml.",
+      "matchDepNames": [
+        "cert-manager/cert-manager",
+        "prometheus/prometheus"
+      ],
+      "labels": [
+        "dependencies",
+        "manual-step"
+      ]
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "promtool in CI: version and the archive's SHA-256 live together; a bump fails the checksum until the new hash is pasted in",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "PROM_VERSION: \"(?<currentValue>[0-9.]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "prometheus/prometheus",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Helm CLI used by azure/setup-helm",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "azure/setup-helm@[0-9a-f]+[^\\n]*\\n\\s+with:\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "helm/helm"
+    },
+    {
+      "customType": "regex",
+      "description": "kind CLI used by helm/kind-action",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "helm/kind-action@[0-9a-f]+[^\\n]*\\n\\s+with:\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "kubernetes-sigs/kind"
+    },
+    {
+      "customType": "regex",
+      "description": "cert-manager installed by the CI test (the cluster's own copy is upgraded by hand)",
+      "managerFilePatterns": [
+        "/^scripts/ci_certmanager\\.sh$/"
+      ],
+      "matchStrings": [
+        "CM_VERSION=\"\\$\\{CM_VERSION:-(?<currentValue>v[0-9.]+)\\}\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "cert-manager/cert-manager"
     }
   ]
 }
