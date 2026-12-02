@@ -46,6 +46,16 @@ networkPolicy:
   enabled: true
   externalSites: []          # CIDRs of outside sites admitted to 9092 through the NodePort
 
+# 8.2: KEDA scales sites with `autoscale: true` (a per-site value; replicas then left to KEDA)
+# between 0 and 1 from a demand URL returning {"wanted": N}. Off by default; templates/
+# scaledobject.yaml renders only when the cluster serves keda.sh/v1alpha1.
+keda:
+  enabled: false
+  demandUrl: ""          # e.g. http://demand.fedfleet-test.svc:8080/demand.json (k3d stub)
+  pollingInterval: 10     # seconds between demand checks (KEDA's default is 30)
+  cooldownPeriod: 120     # seconds after the last demand before scaling to 0, as the elasticity
+                          # controller's idle_s (KEDA's default is 300)
+
 numPartitions: 3
 sites:
   - name: site0

@@ -125,6 +125,10 @@ jobs:
           # 2.7: the SuperLink certificate from cert-manager (renders the Issuer and Certificate)
           helm lint "$chart" -f "$chart/values-real.yaml" --set tls.certManager.enabled=true
           helm template t "$chart" -f "$chart/values-real.yaml" --set tls.certManager.enabled=true | grep -q "kind: Certificate"
+          # 8.2: KEDA ScaledObject for autoscale sites (only rendered when the API is served)
+          helm lint "$chart" -f deploy/k8s/keda/values-k3d.yaml
+          helm template t "$chart" -f deploy/k8s/keda/values-k3d.yaml --api-versions keda.sh/v1alpha1 | grep -q "kind: ScaledObject"
+          if helm template t "$chart" -f deploy/k8s/keda/values-k3d.yaml | grep -q "kind: ScaledObject"; then echo "ScaledObject rendered without keda.sh API"; exit 1; fi
 
   kind:
     # Integration test on Kubernetes (15.2): the chart on kind, restricted Pod Security,

@@ -1,0 +1,26 @@
+# 8.2: lets the team member (access-member.yaml) manage KEDA ScaledObjects in namespace fedfleet only.
+# Needed because the KEDA chart (2.21.1) leaves rbac.aggregateToDefaultRoles at false, so the
+# built-in "admin" role used by access-member.yaml has no keda.sh permissions (checked on k3d:
+# "can-i create scaledobjects.keda.sh -n fedfleet" = no, "create deployments" = yes).
+# The other way, installing KEDA with rbac.aggregateToDefaultRoles=true, adds keda.sh to view/edit/admin
+# in EVERY namespace, so this narrower Role is preferred. Apply after KEDA (the CRDs) is installed:
+#   sudo k3s kubectl apply -f deploy/k8s/keda/rbac-member.yaml
+# No TriggerAuthentication rights: the demand URL needs no credentials.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: keda-scaledobjects
+  namespace: fedfleet
+rules:
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hashim-keda-scaledobjects
+  namespace: fedfleet
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: keda-scaledobjects}
+subjects:
+  - {kind: ServiceAccount, name: hashim, namespace: fedfleet}

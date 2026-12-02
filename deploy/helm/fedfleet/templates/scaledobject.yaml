@@ -1,0 +1,31 @@
+{{- /*
+8.2: KEDA scales a site's SuperNode between 0 and 1 replica from a demand signal (metrics-api:
+a JSON document with {"wanted": N}; N >= 1 brings the site up, 0 lets it go after the cooldown).
+Rendered only when keda.enabled, for sites with autoscale: true, and only if the cluster serves
+keda.sh/v1alpha1, so the chart still installs on a cluster without KEDA.
+*/ -}}
+{{- if and .Values.keda.enabled (.Capabilities.APIVersions.Has "keda.sh/v1alpha1") }}
+{{- range .Values.sites }}
+{{- if .autoscale }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $.Release.Name }}-supernode-{{ .name }}
+spec:
+  scaleTargetRef:
+    name: {{ $.Release.Name }}-supernode-{{ .name }}
+  minReplicaCount: 0
+  maxReplicaCount: 1
+  pollingInterval: {{ $.Values.keda.pollingInterval }}
+  cooldownPeriod: {{ $.Values.keda.cooldownPeriod }}
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: {{ required "keda.demandUrl is required when keda.enabled is true" $.Values.keda.demandUrl | quote }}
+        format: json
+        valueLocation: wanted
+        targetValue: "1"
+{{- end }}
+{{- end }}
+{{- end }}
