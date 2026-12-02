@@ -59,3 +59,31 @@ sudo systemctl restart fedfleet-site     # on the Azure site, so it reconnects t
 sudo deploy/wireguard/wg-fallback.sh down
 az network nsg rule delete -g fedfleet-rg --nsg-name fedfleet-site2-nsg -n wgff-from-agg
 ```
+
+## Drill (2 December 2026)
+
+Both phases used the live federation (aggregator on Oracle, sites 0 and 1 on the Mac, site 2 on
+the Azure VM), with runs started through the gateway (`"min_nodes": 3`).
+
+| Phase | Site 2's path | Run | Rounds | Sites replying per round | Round time |
+|---|---|---|---|---|---|
+| A | tunnel, Tailscale still up | `fedfleet-runs-wg-a` | 2 | 1 of 3, then 3 of 3 | 75.7 s in round 1 |
+| B | tunnel, `tailscaled` stopped on site 2 | `fedfleet-runs-wg-b` | 3 | 3 of 3 in every round | 21.7 s, 20.8 s, 19.6 s |
+
+- Phase B is the test of the fallback. `tailscaled` was stopped on the Azure site (with a timer
+  to start it again after 10 minutes); `systemctl is-active tailscaled` returned `inactive`, and
+  site 2's only connection to port 9092 was to 10.99.0.1, before the run started. Every round
+  received site 2's update with nothing dropped, and the tunnel's byte counters on the
+  aggregator rose from 465,056 / 799,552 after phase A to 1,015,284 / 1,562,956.
+- In phase A's first round the update that arrived was site 2's, sent through the tunnel; the
+  two Mac sites, which use Tailscale, were dropped after the round timeout. Each Mac site had
+  logged one failed connection attempt. The cause was not established; the most likely
+  explanation is that both were reconnecting when the run started. It did not recur in the
+  following four rounds.
+- While the tunnel was up and Tailscale was running, Tailscale used it as a direct path
+  (`direct 10.99.0.1:41641`). After `down`, Tailscale returned to its usual path within a minute,
+  but the first restart of `fedfleet-site` failed with Flower exit code 305 (no connection to
+  the SuperLink). systemd restarted it 10 seconds later and it reconnected over Tailscale with
+  the same SuperNode ID. Returning to Tailscale therefore costs one automatic restart.
+- Afterwards: `down` on both machines left no interface, NAT rule or INPUT rule; the NSG rule
+  `wgff-from-agg` was deleted, leaving only `tailscale-peer-relay`; the VM was deallocated.
