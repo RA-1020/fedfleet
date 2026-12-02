@@ -10,19 +10,26 @@
 # The Mac reaches the aggregator through a Tailscale peer relay on the Azure VM, which needs
 # inbound UDP 40000 there. The Azure firewall rule admits only the Oracle VM and the Mac's
 # current public address, which step 0 reads from `tailscale netcheck` and writes into the rule
-# (any older address is dropped). RELAY_RULE=0 skips it; the Mac then falls back to Tailscale's
-# public DERP relay, which works but is slower and has dropped rounds.
+# (any older address is dropped). The Oracle VM's public address is taken from AGG_PUBLIC_IP or
+# asked of the aggregator over Tailscale; it is not kept in the repository, which is public.
+# RELAY_RULE=0 skips it; the Mac then falls back to Tailscale's public DERP relay, which works but
+# is slower and has dropped rounds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 RG="${RG:-fedfleet-rg}"; VM="${VM:-fedfleet-site2}"
 NSG="${NSG:-fedfleet-site2-nsg}"; RELAY_RULE_NAME="${RELAY_RULE_NAME:-tailscale-peer-relay}"
-AGG_PUBLIC_IP="${AGG_PUBLIC_IP:-137.23.50.204}"   # the Oracle aggregator (fixed)
+AGG_PUBLIC_IP="${AGG_PUBLIC_IP:-}"   # the Oracle aggregator's public address; asked of it if unset
 AGG="${AGG:-fedfleet-agg}"; SITE_HOST="${SITE_HOST:-fedfleet-site2}"; SITE_USER="${SITE_USER:-ubuntu}"
 
 if [ "${SKIP_AZ:-0}" != 1 ] && [ "${RELAY_RULE:-1}" != 0 ]; then
   echo "== peer relay firewall rule: following this Mac's public address"
+  if [ -z "$AGG_PUBLIC_IP" ]; then
+    AGG_PUBLIC_IP=$(ssh -o ConnectTimeout=10 "ubuntu@$AGG" 'curl -s -4 -m 10 https://ifconfig.me' 2>/dev/null || true)
+  fi
   MAC_IP=$(tailscale netcheck 2>/dev/null | sed -nE 's/^[[:space:]]*\* IPv4: yes, ([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+):[0-9]+.*/\1/p' | head -1 || true)
-  if [ -z "$MAC_IP" ]; then
+  if ! [[ "$AGG_PUBLIC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "   !! could not read the aggregator's public IPv4 (set AGG_PUBLIC_IP); rule left as it is"
+  elif [ -z "$MAC_IP" ]; then
     echo "   !! could not read this Mac's public IPv4 from 'tailscale netcheck'; rule left as it is"
   else
     want="$AGG_PUBLIC_IP/32 $MAC_IP/32"
