@@ -35,9 +35,14 @@ the VM opened; ICMP; loopback; new SSH connections on port 22 from any address; 
 the API server; everything else is rejected.
 
 Azure NSG: one rule of our own, `tailscale-peer-relay`, allowing UDP 40000 inbound for
-Tailscale's direct connections, from two specific public addresses only. Specific addresses are
-not written into git; `azure-nsg.json` keeps their count and a short SHA-256, so the check still
-reports any change to them. There is no inbound SSH rule, so the Azure site is reachable
+Tailscale's direct connections, from two public addresses only: the aggregator's and the Mac's.
+`scripts/cloud_up.sh` points the second at the Mac's current address each time it runs, so the
+check does not compare this rule with a fixed value. It reads both addresses as they are now (the
+Mac's from `tailscale netcheck`, the aggregator's from `AGG_PUBLIC_IP` or from the aggregator
+itself) and reports `OK` when the rule allows exactly those two; the file records that as
+`aggregator + this Mac`. If the Mac has moved since the last `cloud_up.sh`, or the rule holds
+anything else, it reports `DIFF`. Specific addresses are never written into git: any other
+source is stored and shown as a count and a short SHA-256, which still changes when they do. There is no inbound SSH rule, so the Azure site is reachable
 only through the tailnet. Azure's default rules (priority 65000 and up) deny all other inbound
 traffic from the internet.
 

@@ -1,4 +1,5 @@
 """scripts/perimeter_check.py on the rules captured from the aggregator on 1 Dec 2026."""
+import json
 import sys
 from pathlib import Path
 
@@ -48,3 +49,27 @@ def test_nsg_reduced_and_sorted():
     assert "etag" not in out[1]
     swapped = dict(rules[0], sourceAddressPrefixes=["100.64.0.0/10", "10.0.0.0/8"])
     assert pc.nsg_rules([swapped])[0]["source"] == out[1]["source"]       # order does not matter
+
+
+RELAY = {"name": "tailscale-peer-relay", "priority": 300, "direction": "Inbound", "access": "Allow",
+         "protocol": "Udp", "sourceAddressPrefix": None,
+         "sourceAddressPrefixes": ["192.0.2.10/32", "198.51.100.7/32"], "destinationPortRange": "40000"}
+
+
+def test_relay_rule_following_the_mac_matches_the_file():
+    expected = {pc.FOLLOWS: {"198.51.100.7/32", "192.0.2.10/32"}}
+    have = pc.nsg_rules([RELAY], expected)
+    assert have == json.loads(pc.NSG_FILE.read_text())
+
+
+def test_relay_rule_left_behind_by_the_mac_is_a_diff_without_addresses():
+    expected = {pc.FOLLOWS: {"192.0.2.10/32", "203.0.113.5/32"}}      # the Mac has moved
+    src = pc.nsg_rules([RELAY], expected)[0]["source"]
+    assert src.startswith("2 address(es), sha256 ") and "198.51" not in src
+    assert pc.nsg_rules([RELAY])[0]["source"] == src                     # same when addresses unknown
+
+
+def test_mac_public_ip_read_like_cloud_up():
+    out = "Report:\n\t* UDP: true\n\t* IPv4: yes, 203.0.113.5:41641\n\t* IPv6: no\n"
+    assert pc.mac_public_ip(out) == "203.0.113.5"
+    assert pc.mac_public_ip("Report:\n\t* IPv4: (no addr found)\n") is None
