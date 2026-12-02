@@ -1,0 +1,79 @@
+# Rebuilding the aggregator from scratch (task 2.9)
+
+The aggregator (the Oracle VM `fedfleet-agg`, arm64, Ubuntu 24.04) can be rebuilt on any empty
+Ubuntu 24.04 machine from three sources: **this repository**, the **off-site Blob backup** and
+**the operator's Mac** (the CA, the backbone and the public test set). Target (NFR5): serving
+training again within 60 minutes. `scripts/rebuild_drill.sh` proves it on a throw-away Azure VM.
+
+## What comes from where
+
+| Part | Source | How |
+| --- | --- | --- |
+| Packages, Python environment (Flower 1.38.0, PyTorch CPU), control API | repository | `install.sh` |
+| systemd units, Prometheus rules and settings, Grafana provisioning, host firewall, patching | repository | `install.sh`; the live address in the unit files is replaced by the new machine's |
+| SuperLink state (registered site keys, runs) | Blob: `fedfleet-state-backup/` (5-minute snapshot, integrity-checked) | `~/fedfleet-state/state.db` |
+| Run folders, access log, elasticity record | Blob: `fedfleet-runs*/`, `fedfleet-audit/`, `fedfleet-elastic/events.jsonl` | copied to `~` |
+| Backbone, public test set | the Mac (`backbone.pt`, `data/radioml_public_test.pt`) | `~/fedfleet/` |
+| SuperLink TLS certificate | **new**, signed by the CA on the Mac; its key is made for the machine and copied only to it | `~/fedfleet/certificates/` |
+| Control API origin key, Grafana admin password | **new**, made on the machine by `install.sh` (decision 0002) | `/etc/fedfleet/control-api.env`, `/root/grafana-admin-password` |
+| Blob SAS, report webhook, Azure service principal, Cloudflare tunnel token, k3s | **new or re-issued by hand** (below); never copied from the old machine | |
+
+Two settings that until 2 December 2026 existed only on the live machine are now written by
+`install.sh`: Prometheus's listen address (`/etc/default/prometheus`) and Grafana's
+(`GF_SERVER_HTTP_ADDR` in `/etc/default/grafana-server`), both the Tailscale address only. The
+elasticity controller's record (`~/fedfleet-elastic/events.jsonl`, the evidence for E6) was not
+backed up before 2 December; `blob_backup.py` now includes it.
+
+## The drill (nothing live is changed)
+
+1. A one-off Tailscale key (Settings > Keys: Reusable off, 1 day, Ephemeral on, Pre-approved on,
+   tags `tag:aggregator` and `tag:region-ap-indiasouthcentral`) in `~/.fedfleet-ts-rebuild-key`,
+   mode 600.
+2. `scripts/cloud_up.sh` (sites running), then `scripts/rebuild_drill.sh all rb-a`.
+3. `scripts/rebuild_drill.sh back`, `scripts/rebuild_drill.sh down`, `scripts/cloud_down.sh`.
+
+`all` creates an ARM VM (`Standard_B2ps_v2`, as the Oracle machine is arm64; an x86 `B2s` if
+Azure refuses that size in site 2's region) in its own resource group, joins it to the tailnet,
+downloads the whole Blob container, checks the state snapshot, makes the certificate, copies the
+committed repository (`git archive HEAD`) and the restored files, and runs `install.sh` in drill
+mode. It then points the three sites at the new machine, starts a 2-round run through the new
+machine's own control API, checks the exporter, Prometheus and Grafana, and prints a timeline
+from the start. In drill mode the Blob backup stays off (it would write into the live
+container), as does the elasticity controller (it has no credentials there). The live
+aggregator keeps running throughout; only the sites move, and `back` returns them.
+
+## After a real loss of the aggregator
+
+Do not create another Oracle A1 instance from here: Oracle's free Arm allowance is fully used and
+resizing or recreating it is outside this procedure. Any Ubuntu 24.04 machine with 2 vCPU and
+8 GB works; arm64 matches the original.
+
+1. **Machine and tailnet.** Remove the lost `fedfleet-agg` from the tailnet (admin console,
+   Machines). Join the new machine with a key tagged `tag:aggregator` and its region tag, as
+   hostname `fedfleet-agg`, so the sites, the Mac and site 2's service find it by the same name.
+   Tailscale lets an admin edit a machine's IPv4 address; giving the new machine
+   `100.69.230.89` would keep every address-based setting (exporter, Prometheus, the k3s
+   certificate) unchanged. (That the old address is free once the old machine is removed is our
+   understanding of Tailscale, not yet tried.)
+2. **Files.** From the Mac, as `rebuild_drill.sh install` does: the repository, the Blob backup,
+   the backbone and public test set, and a new certificate for the machine (`certificates/`).
+3. `sudo FF_MODE=real ~/fedfleet/deploy/rebuild/install.sh`.
+4. **Credentials, each issued again and never copied from the old machine:**
+   - Blob: a new SAS (container > Shared access tokens, Create and Write, HTTPS only) into
+     `~/.fedfleet-blob-sas` (600), then `sudo systemctl enable --now fedfleet-backup`. The old
+     SAS stays valid until it expires unless the storage key that signed it is rotated, which
+     also ends every other SAS signed with that key (the report function's among them).
+   - Report webhook: the function key from the Azure portal into `~/.fedfleet-report-webhook` (600).
+   - Gateway: `install.sh` made a new origin key; give it to the Worker from the Mac, in
+     `deploy/gateway`, piped and never shown:
+     `ssh ubuntu@fedfleet-agg "sudo sed -n 's/^FEDFLEET_ORIGIN_KEY=//p' /etc/fedfleet/control-api.env" | npx wrangler secret put ORIGIN_KEY`
+   - Cloudflare tunnel: install `cloudflared` and run the existing tunnel with a token from the
+     Cloudflare dashboard (deploy/gateway/README.md); the old connector stops counting once its
+     machine is gone.
+   - Elasticity controller: `deploy/elastic/README.md`, steps 2 and 3 (a new service principal
+     secret, the old one deleted), then `sudo systemctl enable --now fedfleet-elastic`.
+5. **Cluster** (optional, separate): `deploy/k8s/install-server.sh`, then the secrets and
+   certificate scripts in `deploy/k8s/` and `deploy/k8s/certs/`; KEDA as in
+   `deploy/k8s/keda/README.md`.
+6. Check: `python scripts/perimeter_check.py` (firewall), the Grafana dashboard, and a 2-round run
+   through the gateway.
