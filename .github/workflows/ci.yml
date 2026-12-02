@@ -63,16 +63,22 @@ jobs:
         with:
           persist-credentials: false
       - run: shellcheck --severity=warning scripts/*.sh deploy/*/*.sh
-      # Prometheus alert rules and their unit tests (promtool from the Prometheus 3.5.0 release,
-      # checked against its published SHA-256).
+      # Prometheus alert rules and their unit tests (promtool from a Prometheus release, checked
+      # against its published SHA-256). Renovate bumps PROM_VERSION; the new release's hash for
+      # prometheus-<version>.linux-amd64.tar.gz (from its sha256sums.txt) must then be pasted
+      # into PROM_SHA256 by hand, so a bump fails here until someone has checked it.
       - name: Alert rules
+        env:
+          PROM_VERSION: "3.5.0"
+          PROM_SHA256: "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a"
         run: |
-          curl -sSL -o /tmp/prom.tgz https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz
-          echo "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a  /tmp/prom.tgz" | sha256sum -c -
-          tar -xzf /tmp/prom.tgz -C /tmp prometheus-3.5.0.linux-amd64/promtool
+          d="prometheus-$PROM_VERSION.linux-amd64"
+          curl -sSL -o /tmp/prom.tgz "https://github.com/prometheus/prometheus/releases/download/v$PROM_VERSION/$d.tar.gz"
+          echo "$PROM_SHA256  /tmp/prom.tgz" | sha256sum -c -
+          tar -xzf /tmp/prom.tgz -C /tmp "$d/promtool"
           cd deploy/monitoring
-          /tmp/prometheus-3.5.0.linux-amd64/promtool check rules fedfleet-alerts.yml
-          /tmp/prometheus-3.5.0.linux-amd64/promtool test rules fedfleet-alerts.test.yml
+          "/tmp/$d/promtool" check rules fedfleet-alerts.yml
+          "/tmp/$d/promtool" test rules fedfleet-alerts.test.yml
 
   federation:
     # Integration test (15.2): a real 3-site federation on the runner, plain and SecAgg+, on

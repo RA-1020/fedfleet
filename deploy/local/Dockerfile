@@ -5,7 +5,8 @@
 # Hardened: a fixed base tag, no build cache or bytecode in the image, and the processes run as
 # an unprivileged user (uid 10001), not root. The image holds no keys, certificates or data: those
 # are mounted at run time (a Kubernetes Secret, or a volume) and .dockerignore keeps them out of
-# the build context. Next step: pin the base by digest (Renovate, task 15.6, does this).
+# the build context. The base is pinned by digest; Renovate (task 15.6) refreshes the digest
+# weekly so Debian and Python security fixes arrive as a pull request.
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 ENV PYTHONUNBUFFERED=1 \
