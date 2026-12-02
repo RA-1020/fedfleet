@@ -107,7 +107,7 @@ def follow_expectation() -> dict:
     The aggregator's public address comes from AGG_PUBLIC_IP or from the aggregator itself; it
     is never written to the repository. Empty if either address cannot be read."""
     agg = os.environ.get("AGG_PUBLIC_IP") or _run(
-        ["ssh", AGG, "curl -s -4 -m 10 -A fedfleet-perimeter https://ifconfig.me"]).strip()
+        ["ssh", AGG, "curl -s -4 -m 10 https://ifconfig.me"]).strip()   # curl's own agent: plain text
     try:
         mac = mac_public_ip(_run(["tailscale", "netcheck"]))
     except (OSError, subprocess.CalledProcessError):
@@ -119,19 +119,20 @@ def follow_expectation() -> dict:
     return {FOLLOWS: {f"{agg}/32", f"{mac}/32"}}
 
 
-def live() -> tuple[list[str], list[str], list[dict]]:
+def live() -> tuple[list[str], list[str], list[dict], bool]:
     running = static_input_rules(_run(["ssh", AGG, "sudo iptables -S INPUT"]))
     saved = static_input_rules(_run(["ssh", AGG, "sudo cat /etc/iptables/rules.v4"]))
+    expected = follow_expectation()
     nsg = nsg_rules(json.loads(_run(["az", "network", "nsg", "rule", "list", "-g", RG,
-                                     "--nsg-name", NSG, "-o", "json"])), follow_expectation())
-    return running, saved, nsg
+                                     "--nsg-name", NSG, "-o", "json"])), expected)
+    return running, saved, nsg, bool(expected)
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--update", action="store_true", help="write the live rules into deploy/perimeter/")
     a = p.parse_args()
-    running, saved, nsg = live()
+    running, saved, nsg, addresses_known = live()
     if a.update:
         ORACLE_FILE.write_text("\n".join(running) + "\n")
         NSG_FILE.write_text(json.dumps(nsg, indent=2) + "\n")
@@ -149,7 +150,7 @@ def main() -> int:
         for line in d:
             print(line)
         problems += bool(d)
-        if d and label.startswith("Azure") and any(FOLLOWS in line for line in d):
+        if d and addresses_known and label.startswith("Azure") and any(FOLLOWS in line for line in d):
             print(f"  ({FOLLOWS} no longer matches the aggregator and this Mac: "
                   "run scripts/cloud_up.sh, which points it at the Mac's current address)")
     return 1 if problems else 0
