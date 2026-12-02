@@ -34,7 +34,7 @@ The exporter reads that file and serves `fedfleet_host_reboot_required`,
 
 | Alert | Fires when |
 | --- | --- |
-| `FedFleetRestartPending` | a service has run on replaced library code for 2 days |
+| `FedFleetRestartPending` | a FedFleet service has run on replaced library code for 2 days (others, such as dbus, which needrestart never restarts, wait for the next reboot) |
 | `FedFleetRebootRequired` | a reboot has been pending for 3 days |
 | `FedFleetSecurityUpdatesPending` | security updates have waited 2 days (unattended upgrades not working) |
 | `FedFleetPatchStatusStale` | the hourly check has not run for 3 hours |
