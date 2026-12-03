@@ -119,14 +119,28 @@ install -m 0644 -o grafana -g grafana "$R/deploy/monitoring/fedfleet-dashboard.j
 # Grafana's own settings by environment (grafana-server reads /etc/default/grafana-server).
 sed -i '/^GF_SERVER_HTTP_ADDR=/d' /etc/default/grafana-server
 echo "GF_SERVER_HTTP_ADDR=$TS" >> /etc/default/grafana-server
+# Grafana's package unit restricts the socket families its process may use, which keeps `ip`
+# (netlink) from working inside it: the wait must run outside that sandbox ("+"), or it never sees
+# the address and the start times out (found in the drill of 3 Dec 2026). The first start also
+# builds Grafana's database, so it gets a longer start limit than systemd's 90 s.
 install -d /etc/systemd/system/grafana-server.service.d
-sed "s/$LIVE_TS/$TS/g" "$R/deploy/monitoring/prometheus-wait-tailscale.conf" \
-  | grep -v '^#' > /etc/systemd/system/grafana-server.service.d/10-wait-tailscale.conf
+cat > /etc/systemd/system/grafana-server.service.d/10-wait-tailscale.conf <<EOF
+[Unit]
+After=tailscaled.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=+/usr/bin/timeout 120 /bin/sh -c 'until ip -4 addr show dev tailscale0 2>/dev/null | grep -q "inet $TS/"; do sleep 2; done'
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=10
+EOF
 systemctl daemon-reload
-systemctl enable --now prometheus grafana-server >/dev/null 2>&1
-systemctl restart prometheus grafana-server
+systemctl enable prometheus grafana-server >/dev/null 2>&1
+# Started without waiting: a slow start is reported by the check at the end, not fatal here.
+systemctl restart --no-block prometheus grafana-server
 if [ ! -f /root/grafana-admin-password ]; then
-  for _ in $(seq 1 30); do curl -fs "http://$TS:3000/api/health" >/dev/null && break; sleep 2; done
+  for _ in $(seq 1 150); do curl -fs "http://$TS:3000/api/health" >/dev/null && break; sleep 2; done
   ( umask 077; openssl rand -base64 24 | tr -d '\n' > /root/grafana-admin-password )
   grafana-cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
     admin reset-admin-password "$(cat /root/grafana-admin-password)" >/dev/null 2>&1 \
