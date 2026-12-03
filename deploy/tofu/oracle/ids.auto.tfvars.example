@@ -1,0 +1,20 @@
+# Copy to ids.auto.tfvars (git-ignored) and fill in from:
+#   oci --profile FEDFLEET <service> <resource> list -c <tenancy OCID>   (README.md, step 2)
+ids = {
+  tenancy               = "ocid1.tenancy.oc1..<...>"
+  instance              = "ocid1.instance.oc1.ap-mumbai-1.<...>"
+  image                 = "ocid1.image.oc1.ap-mumbai-1.<...>"
+  vcn                   = "ocid1.vcn.oc1.ap-mumbai-1.<...>"
+  dhcp_options          = "ocid1.dhcpoptions.oc1.ap-mumbai-1.<...>"
+  subnet_public         = "ocid1.subnet.oc1.ap-mumbai-1.<...>"
+  subnet_private        = "ocid1.subnet.oc1.ap-mumbai-1.<...>"
+  security_list_default = "ocid1.securitylist.oc1.ap-mumbai-1.<...>"
+  security_list_private = "ocid1.securitylist.oc1.ap-mumbai-1.<...>"
+  route_table_default   = "ocid1.routetable.oc1.ap-mumbai-1.<...>"
+  route_table_private   = "ocid1.routetable.oc1.ap-mumbai-1.<...>"
+  internet_gateway      = "ocid1.internetgateway.oc1.ap-mumbai-1.<...>"
+  nat_gateway           = "ocid1.natgateway.oc1.ap-mumbai-1.<...>"
+  nat_public_ip         = "ocid1.publicip.oc1.ap-mumbai-1.<...>"
+  service_gateway       = "ocid1.servicegateway.oc1.ap-mumbai-1.<...>"
+  oracle_services       = "ocid1.service.oc1.ap-mumbai-1.<...>"
+}

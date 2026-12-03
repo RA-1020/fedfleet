@@ -1,0 +1,8 @@
+# Local only: the state and the IDs name the live system; the provider binaries are downloaded.
+ids.auto.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
+# Written by `tofu plan -generate-config-out`; reviewed, cleaned and renamed to resources.tf before
+# anything is committed (README.md, step 4).
+generated.tf
