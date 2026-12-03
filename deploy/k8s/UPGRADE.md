@@ -47,11 +47,13 @@ k3s release notes for that tag and check:
      stops, so this does not stop FedFleet's pods; the live aggregator is not part of k3s:
      ```bash
      sudo systemctl stop k3s
-     sudo tar -czf ~/k3s-server-before-<new version>.tgz -C /var/lib/rancher/k3s/server db token cred tls
+     sudo sh -c 'umask 077; tar -czf /root/k3s-server-before-<new version>.tgz -C /var/lib/rancher/k3s/server db token cred tls'
      sudo systemctl start k3s
+     sudo ls -l /root/k3s-server-before-<new version>.tgz      # must be -rw------- root root
      ```
-     The archive holds the cluster's secrets (encrypted Secrets and the key to read them): it stays on
-     the node, root-only, and never goes to git, Blob or chat.
+     The archive holds the cluster's secrets (encrypted Secrets and the key to read them). `umask 077`
+     makes tar create it readable by root only (the default umask would make it world-readable), and it
+     lives in /root. It stays on the node and never goes to git, Blob or chat.
 
 ## 3. Drain flags
 
@@ -68,6 +70,9 @@ sudo k3s kubectl drain <node> --ignore-daemonsets --delete-emptydir-data --timeo
 - Site and SuperLink pods are pinned by nodeSelector (and the SuperLink's local-path volume lives on
   the server), so on a drained node they wait in `Pending` until the uncordon. Measured on k3d:
   `0/4 nodes are available: 1 node(s) were unschedulable, 3 node(s) didn't match Pod's node affinity/selector`.
+- KEDA is pinned to fedfleet-vcn (`nodeSelector fedfleet.io/role=control`), so draining that node
+  also stops KEDA: site 2 stays at whatever replica count it has (0 or 1) and does not follow the
+  Azure VM up or down until fedfleet-vcn is uncordoned. Do not start or stop the Azure VM in that window.
 
 ## 4. Server node first (fedfleet-vcn) — not practised
 
@@ -115,7 +120,11 @@ in the SuperLink 11 s after the uncordon).
   `UPGRADE=yes`, the agent first, then the server (the agent must never be newer than the server).
   Kubernetes does not promise that an older server reads a datastore written by a newer one. If the
   old server does not start: `sudo systemctl stop k3s`, put back `db` from the archive of section 2,
-  start. Anything created in the cluster after the archive is then lost.
+  start. As root, with k3s stopped: move the new `db` aside first, so no newer file (such as a WAL)
+  is left next to the old ones, then extract only `db`:
+  `sudo mv /var/lib/rancher/k3s/server/db /var/lib/rancher/k3s/server/db.after-upgrade` and
+  `sudo tar -xzf /root/k3s-server-before-<new version>.tgz -C /var/lib/rancher/k3s/server db`.
+  Anything created in the cluster after the archive is then lost.
 - **Cannot be undone:** runs started during the window, and anything the new version changed in the
   datastore if the archive is not restored.
 - **Flower:** not part of this runbook (decided 2 Dec 2026); a Flower upgrade is its own task.
