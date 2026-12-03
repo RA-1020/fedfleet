@@ -29,6 +29,8 @@ variable "ids" {
     route_table_private    = string
     internet_gateway       = string
     nat_gateway            = string
+    nat_public_ip          = string
     service_gateway        = string
+    oracle_services        = string
   })
 }

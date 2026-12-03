@@ -14,5 +14,7 @@ ids = {
   route_table_private   = "ocid1.routetable.oc1.ap-mumbai-1.<...>"
   internet_gateway      = "ocid1.internetgateway.oc1.ap-mumbai-1.<...>"
   nat_gateway           = "ocid1.natgateway.oc1.ap-mumbai-1.<...>"
+  nat_public_ip         = "ocid1.publicip.oc1.ap-mumbai-1.<...>"
   service_gateway       = "ocid1.servicegateway.oc1.ap-mumbai-1.<...>"
+  oracle_services       = "ocid1.service.oc1.ap-mumbai-1.<...>"
 }

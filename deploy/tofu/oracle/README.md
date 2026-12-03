@@ -46,6 +46,13 @@ provider lock file (`.terraform.lock.hcl`) is committed, so every run uses the s
 - The private subnet, its route table, NAT and service gateways are unused by FedFleet (created
   with the VCN by the console wizard).
 
+## Result (3 Dec 2026)
+
+After the cleaned resources replaced the generated file, `tofu plan` reported **11 to import,
+0 to add, 0 to change, 0 to destroy**: the code matches every imported resource exactly. One
+`tofu apply` then recorded the imports in the local state, and the next `tofu plan` said
+**No changes**. Provider: oracle/oci 9.15.0, pinned by `.terraform.lock.hcl`.
+
 ## Notes
 
 - 3 Dec 2026: the first API calls were refused (`NotAuthorizedOrNotFound`) although user, group,

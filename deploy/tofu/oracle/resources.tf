@@ -45,6 +45,36 @@ resource "oci_core_internet_gateway" "main" {
   }
 }
 
+# Made by the console's VCN wizard with the private subnet; unused by FedFleet.
+resource "oci_core_nat_gateway" "main" {
+  block_traffic  = false
+  compartment_id = var.ids.tenancy
+  display_name   = "NAT gateway-fedfleet-vcn"
+  public_ip_id   = var.ids.nat_public_ip
+  route_table_id = null
+  vcn_id         = oci_core_vcn.main.id
+  freeform_tags  = { VCN = "2026-10-17T17:21:17.100Z" }
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [defined_tags]
+  }
+}
+
+resource "oci_core_service_gateway" "main" {
+  compartment_id = var.ids.tenancy
+  display_name   = "Service gateway-fedfleet-vcn"
+  route_table_id = null
+  vcn_id         = oci_core_vcn.main.id
+  freeform_tags  = { VCN = "2026-10-17T17:21:17.100Z" }
+  services {
+    service_id = var.ids.oracle_services
+  }
+  lifecycle {
+    prevent_destroy = true
+    ignore_changes  = [defined_tags]
+  }
+}
+
 resource "oci_core_route_table" "default" {
   compartment_id = var.ids.tenancy
   display_name   = "default route table for fedfleet-vcn"
@@ -72,14 +102,14 @@ resource "oci_core_route_table" "private" {
     description       = ""
     destination       = "0.0.0.0/0"
     destination_type  = "CIDR_BLOCK"
-    network_entity_id = var.ids.nat_gateway
+    network_entity_id = oci_core_nat_gateway.main.id
     route_type        = "STATIC"
   }
   route_rules {
     description       = ""
     destination       = "all-bom-services-in-oracle-services-network"
     destination_type  = "SERVICE_CIDR_BLOCK"
-    network_entity_id = var.ids.service_gateway
+    network_entity_id = oci_core_service_gateway.main.id
     route_type        = "STATIC"
   }
   lifecycle {
