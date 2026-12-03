@@ -13,6 +13,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."   # repo root, so deploy/k8s/audit.yaml resolves wherever this is called from
 [ "$(hostname)" = "fedfleet-vcn" ] || { echo "not fedfleet-vcn, stopping"; exit 1; }
 [ "${CONFIRM:-}" = "yes" ] || { echo "set CONFIRM=yes after Rohaan's go"; exit 1; }
+# UPGRADE=yes: k3s is already installed; reinstall it in place at K3S_VERSION with the same flags
+# (deploy/k8s/UPGRADE.md). Skips the "port in use" check and keeps the first install's saved files.
+UPGRADE="${UPGRADE:-no}"
+SUF=""; [ "$UPGRADE" = "yes" ] && SUF="-upgrade-$(date +%Y%m%d-%H%M)"
 
 K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as join-agent.sh; re-check the channel on the day
 POD_CIDR="10.42.0.0/16"
@@ -30,13 +34,16 @@ aggregator_ok() {
 
 TS_IP=$(tailscale ip -4 | head -n1)
 echo "== checks (2.1)"
-if sudo ss -ltnup | grep -E ':(6443|10250|2379|2380|8472|10010) '; then
+if [ "$UPGRADE" = "yes" ]; then
+  command -v k3s >/dev/null || { echo "UPGRADE=yes but k3s is not installed, stopping"; exit 1; }
+  echo "upgrade in place: $(k3s --version | head -n1) -> ${K3S_VERSION}"
+elif sudo ss -ltnup | grep -E ':(6443|10250|2379|2380|8472|10010) '; then
   echo "a k3s port is in use, stopping"; exit 1
 fi
 aggregator_ok || { echo "the aggregator is not healthy before the install, stopping"; exit 1; }
-sudo iptables-save | tee ~/iptables-before-k3s.txt >/dev/null
-systemctl --no-pager status fedfleet-superlink fedfleet-control-api > ~/services-before-k3s.txt || true
-free -h > ~/free-before-k3s.txt
+sudo iptables-save | tee ~/iptables-before-k3s"$SUF".txt >/dev/null
+systemctl --no-pager status fedfleet-superlink fedfleet-control-api > ~/services-before-k3s"$SUF".txt || true
+free -h > ~/free-before-k3s"$SUF".txt
 
 echo "== pod traffic must pass Oracle's FORWARD chain (it ends in REJECT); saved state is above"
 for flag in -s -d; do

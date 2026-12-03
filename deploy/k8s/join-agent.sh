@@ -7,6 +7,9 @@ set -euo pipefail
 K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as install-server.sh; re-check the channel on the day
 [ "$(hostname)" = "fedfleet-site2" ] || { echo "not fedfleet-site2, stopping"; exit 1; }
 [ "${CONFIRM:-}" = "yes" ] || { echo "set CONFIRM=yes after Rohaan's go"; exit 1; }
+# UPGRADE=yes: the agent is already joined; reinstall it in place at K3S_VERSION with the same
+# flags (deploy/k8s/UPGRADE.md). Skips the "port in use" check.
+UPGRADE="${UPGRADE:-no}"
 SERVER_IP="${1:?usage: join-agent.sh <server Tailscale IP>}"
 sudo test -s /root/k3s-token || { echo "/root/k3s-token missing"; exit 1; }
 TS_IP=$(tailscale ip -4 | head -n1)
@@ -14,7 +17,10 @@ TS_IP=$(tailscale ip -4 | head -n1)
 # The live site must be healthy before and after, and nothing may hold k3s's agent ports.
 site_ok() { systemctl is-active --quiet fedfleet-site; }
 site_ok || { echo "fedfleet-site is not active; stopping (start it with cloud_up.sh first)"; exit 1; }
-if sudo ss -ltnup | grep -E ':(10250|10010|10248|10249|10256|8472) '; then echo "a k3s port is in use, stopping"; exit 1; fi
+if [ "$UPGRADE" = "yes" ]; then
+  command -v k3s >/dev/null || { echo "UPGRADE=yes but k3s is not installed, stopping"; exit 1; }
+  echo "upgrade in place: $(k3s --version | head -n1) -> ${K3S_VERSION}"
+elif sudo ss -ltnup | grep -E ':(10250|10010|10248|10249|10256|8472) '; then echo "a k3s port is in use, stopping"; exit 1; fi
 echo "== FORWARD chain before (pod traffic must not hit a REJECT here)"
 sudo iptables -S FORWARD
 
