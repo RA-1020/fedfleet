@@ -11,7 +11,9 @@ supernode:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: "1", memory: 1500Mi }
+# residency (7.10): ci_kind.sh labels the kind node fedfleet.io/residency=apac and applies
+# deploy/k8s/policies/residency.yaml, so every site pod passes the policy as on the real cluster.
 sites:
-  - { name: site0, partitionId: 0, nodeSelector: {} }
-  - { name: site1, partitionId: 1, nodeSelector: {} }
-  - { name: site2, partitionId: 2, nodeSelector: {} }
+  - { name: site0, partitionId: 0, nodeSelector: {}, residency: apac }
+  - { name: site1, partitionId: 1, nodeSelector: {}, residency: apac }
+  - { name: site2, partitionId: 2, nodeSelector: {}, residency: apac }
