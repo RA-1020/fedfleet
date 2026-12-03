@@ -1,12 +1,11 @@
 # Each block adopts one existing resource into the state; `tofu plan -generate-config-out` writes
 # the matching resource blocks the first time (README.md). Import blocks change nothing in Oracle.
+# The boot volume is not imported on its own: the provider's boot-volume resource requires a
+# source_details block that a volume made with its instance does not have; its size and
+# performance are part of the instance's source_details below.
 import {
   to = oci_core_instance.agg
   id = var.ids.instance
-}
-import {
-  to = oci_core_boot_volume.agg
-  id = var.ids.boot_volume
 }
 import {
   to = oci_core_vcn.main
@@ -39,4 +38,12 @@ import {
 import {
   to = oci_core_internet_gateway.main
   id = var.ids.internet_gateway
+}
+import {
+  to = oci_core_nat_gateway.main
+  id = var.ids.nat_gateway
+}
+import {
+  to = oci_core_service_gateway.main
+  id = var.ids.service_gateway
 }

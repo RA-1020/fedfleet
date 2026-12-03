@@ -18,8 +18,9 @@ variable "ids" {
   type = object({
     tenancy                = string
     instance               = string
-    boot_volume            = string
+    image                  = string
     vcn                    = string
+    dhcp_options           = string
     subnet_public          = string
     subnet_private         = string
     security_list_default  = string
@@ -27,5 +28,7 @@ variable "ids" {
     route_table_default    = string
     route_table_private    = string
     internet_gateway       = string
+    nat_gateway            = string
+    service_gateway        = string
   })
 }
