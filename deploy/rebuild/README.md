@@ -77,3 +77,30 @@ resizing or recreating it is outside this procedure. Any Ubuntu 24.04 machine wi
    `deploy/k8s/keda/README.md`.
 6. Check: `python scripts/perimeter_check.py` (firewall), the Grafana dashboard, and a 2-round run
    through the gateway.
+
+## Drill results (3 December 2026)
+
+Run `rb-b`, a clean `scripts/rebuild_drill.sh all` on a new VM (Azure refused the Arm size
+`Standard_B2ps_v2` in India South Central, so it was an x86 `Standard_B2s`; the original is arm64):
+
+| Step | Seconds from start |
+|---|---|
+| VM created | 90 |
+| on the tailnet | 113 |
+| Blob backup downloaded (402 files, 47 MB) and the state snapshot checked | 201 |
+| certificate made, repository and restored files copied | 297 |
+| `install.sh` finished, all services active | 572 |
+| 3 sites online | 585 |
+| 2-round run started through the new machine's control API | 595 |
+| run finished, 3 of 3 replies in both rounds | 646 |
+
+10 min 46 s against the 60-minute target. Accuracies 0.48025 and 0.4915, identical to the same
+configuration on the live aggregator; round times 18.6 s. Exporter, Prometheus targets and Grafana
+healthy; backup and elasticity controller off, as drill mode requires.
+
+The first attempt (`rb-a`) found two defects, fixed before `rb-b`: Grafana's package sandbox stops
+`ip` from reading network interfaces, so the wait for the Tailscale address never succeeded inside
+it (the wait now runs outside the sandbox); and Prometheus's and Grafana's listen addresses were set
+only on the live machine (now written by `install.sh`). Separately, the elasticity controller's
+record was not in the Blob backup (added). Not exercised: the steps in "After a real loss" that
+re-issue credentials and re-point the tunnel and gateway, and the k3s cluster.
