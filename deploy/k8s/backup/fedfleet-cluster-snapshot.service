@@ -1,0 +1,8 @@
+[Unit]
+Description=FedFleet: copy the cluster SuperLink's state and runs out of their k3s volumes for the Blob backup (task 2.8)
+After=k3s.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/ubuntu/fedfleet/deploy/k8s/backup/cluster_snapshot.sh
+Nice=10

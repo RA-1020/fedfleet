@@ -22,6 +22,8 @@ when the cluster serves `keda.sh/v1alpha1`, so the chart still installs on a clu
 ```bash
 helm repo add kedacore https://kedacore.github.io/charts && helm repo update kedacore
 helm install keda kedacore/keda --version 2.21.1 -n keda --create-namespace --wait --timeout 10m
+# Real cluster: add --set nodeSelector."fedfleet\.io/role"=control, so KEDA stays on the aggregator
+# and keeps working while the Azure node is off (k3d has no such label: leave it out there).
 kubectl api-resources | grep scaledobjects     # keda.sh/v1alpha1
 ```
 

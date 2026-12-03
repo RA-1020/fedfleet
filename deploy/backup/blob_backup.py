@@ -42,8 +42,13 @@ FILES = ("latest_checkpoint.pt", "rounds.jsonl", "final_exchanged.pt", "model.on
 # Run folders, the control API's access log (so a copy of it exists off the VM), and the
 # SuperLink state snapshot made by state_snapshot.py (for the cold standby, task 2.10a). The live
 # ~/fedfleet-state/state.db is never read here: copying it while the SuperLink writes could tear it.
+# The k3s cluster's SuperLink data, copied out of its volumes by deploy/k8s/backup/cluster_snapshot.sh
+# (task 2.8), lands under fedfleet-cluster-backup/ in the container.
 PATTERNS = ["~/fedfleet-runs*/{f}", "~/fedfleet-runs*/*/{f}", "~/fedfleet-audit/{f}",
-            "~/fedfleet-state-backup/{f}", "~/fedfleet-elastic/{f}"]
+            "~/fedfleet-state-backup/{f}", "~/fedfleet-elastic/{f}",
+            "~/fedfleet-cluster-backup/state/{f}", "~/fedfleet-cluster-backup/runs/fedfleet-runs*/{f}",
+            "~/fedfleet-cluster-backup/runs/fedfleet-runs*/*/{f}"]
+CLUSTER_PREFIX = "fedfleet-cluster-backup/"
 API_VERSION = "2021-12-02"
 
 
@@ -102,8 +107,8 @@ def read_webhook(path: str | None) -> str | None:
 
 def run_folder(name: str) -> str | None:
     """The report's run name for a rounds.jsonl blob (its folder), or None for other files."""
-    if not name.endswith("/rounds.jsonl"):
-        return None
+    if not name.endswith("/rounds.jsonl") or name.startswith(CLUSTER_PREFIX):
+        return None                    # no signed reports for the cluster's practice runs
     return name[: -len("/rounds.jsonl")] or None
 
 

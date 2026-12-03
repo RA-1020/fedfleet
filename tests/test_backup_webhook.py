@@ -66,3 +66,20 @@ def test_webhook_file_checked(tmp_path):
     assert bb.read_webhook(str(f)).endswith("code=abc")
     assert bb.read_webhook(None) is None
     assert bb.read_webhook(str(tmp_path / "missing")) is None             # a missing file never stops the backup
+
+
+def test_cluster_copies_are_backed_up_but_never_reported(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))         # candidates() expands ~
+    for rel in ("fedfleet-cluster-backup/state/state.db", "fedfleet-cluster-backup/state/state_snapshot.json",
+                "fedfleet-cluster-backup/runs/fedfleet-runs-x/rounds.jsonl",
+                "fedfleet-cluster-backup/runs/fedfleet-runs-x/latest_checkpoint.pt",
+                "fedfleet-cluster-backup/runs/fedfleet-runs-x/other.log"):
+        f = tmp_path / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    names = {bb.blob_name(p, tmp_path) for p in bb.candidates(tmp_path)}
+    assert "fedfleet-cluster-backup/state/state.db" in names
+    assert "fedfleet-cluster-backup/runs/fedfleet-runs-x/rounds.jsonl" in names
+    assert not any(n.endswith("other.log") for n in names)
+    assert bb.run_folder("fedfleet-cluster-backup/runs/fedfleet-runs-x/rounds.jsonl") is None
+    assert bb.run_folder("fedfleet-runs-x/rounds.jsonl") == "fedfleet-runs-x"
