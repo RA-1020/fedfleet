@@ -38,6 +38,9 @@ k3s release notes for that tag and check:
    sudo k3s kubectl -n fedfleet exec deploy/fedfleet-superlink -- flwr ls <connection>
    ```
 3. The off-site backup is current: newest state snapshot in Blob under 10 minutes old.
+   The Azure VM (fedfleet-site2) is running (`scripts/cloud_up.sh`) and stays on for the whole slot:
+   draining fedfleet-vcn moves CoreDNS, local-path-provisioner and metrics-server to the agent, and
+   with the VM off they would stay Pending.
 4. A **baseline run** with `deploy/k8s/submit-job-real.yaml` (new `RUN_NAME`): write down the run
    id, replies per round and accuracies.
 5. Rollback points, written into the slot's notes:
