@@ -28,6 +28,9 @@ resource "azurerm_subnet" "burst" {
   resource_group_name  = azurerm_resource_group.burst.name
   virtual_network_name = azurerm_virtual_network.burst.name
   address_prefixes     = ["10.60.1.0/24"]
+  # Private subnet: no implicit outbound path. The provider otherwise sets this to true (seen in the
+  # first run's plan); outbound then goes only through the explicit public IP below.
+  default_outbound_access_enabled = false
 }
 
 # No inbound rule at all: Azure's defaults then deny everything from the internet. The node is

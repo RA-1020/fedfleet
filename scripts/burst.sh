@@ -42,8 +42,13 @@ up)
     || die "could not create a bootstrap token"
   [ -n "$TF_VAR_k3s_join_token" ] || die "empty bootstrap token"
   TF_VAR_ts_auth_key=$(cat "$KEY_FILE"); export TF_VAR_k3s_join_token TF_VAR_ts_auth_key
-  echo "== tofu apply (nodes=$n); review the plan and answer yes"
-  tofu_ apply -input=false -var "nodes=$n"; rc=$?
+  # Plan, confirm, then apply without a second prompt, so the timeline measures Azure and the
+  # first boot, not how long the operator took to answer (the first run's destroy counted 28 min
+  # of waiting at the prompt).
+  tofu_ plan -input=false -var "nodes=$n" || die "tofu plan failed"
+  read -r -p "apply this plan (type yes)? " ans; [ "$ans" = yes ] || die "not applied"
+  t0=$(now)
+  tofu_ apply -input=false -auto-approve -var "nodes=$n"; rc=$?
   unset TF_VAR_k3s_join_token TF_VAR_ts_auth_key
   [ "$rc" = 0 ] || die "tofu apply failed (rc $rc); scripts/burst.sh down removes what was made"
   rm -f "$KEY_FILE"; echo "   Tailscale key file deleted (one-off, now spent)"
@@ -57,7 +62,7 @@ up)
   t2=$(now)
   agg "$K get nodes -o wide -L fedfleet.io/role,fedfleet.io/cloud,fedfleet.io/residency"
   [ "${ready:-0}" -ge "$n" ] || die "only ${ready:-0} of $n Ready after 10 min (first-boot log: /var/log/fedfleet-burst.log on the node)"
-  echo "== timeline: apply $((t1 - t0)) s, apply-to-Ready $((t2 - t1)) s, total $((t2 - t0)) s"
+  echo "== timeline (from confirming): apply $((t1 - t0)) s, apply-to-Ready $((t2 - t1)) s, total $((t2 - t0)) s"
   ;;
 verify)
   node=$(burst_nodes | head -n1); [ -n "$node" ] || die "no burst node in the cluster"
@@ -95,11 +100,16 @@ down)
     agg "$K delete node $node" || true
   done
   t1=$(now)
-  echo "== tofu destroy; review and answer yes"
   # The two secrets are only needed to create nodes; destroy takes placeholders.
-  TF_VAR_k3s_join_token=unused TF_VAR_ts_auth_key=unused tofu_ destroy -input=false || die "tofu destroy failed"
+  export TF_VAR_k3s_join_token=unused TF_VAR_ts_auth_key=unused
+  tofu_ plan -destroy -input=false || die "tofu plan -destroy failed"
+  read -r -p "destroy all of the above (type yes)? " ans; [ "$ans" = yes ] || die "not destroyed (the nodes are already out of k3s)"
   t2=$(now)
-  echo "== timeline: remove from k3s $((t1 - t0)) s, destroy $((t2 - t1)) s"
+  tofu_ destroy -input=false -auto-approve || die "tofu destroy failed"
+  t3=$(now)
+  echo "== timeline: remove from k3s $((t1 - t0)) s, destroy $((t3 - t2)) s (from confirming)"
+  az group exists -n fedfleet-burst-rg 2>/dev/null | grep -q false && echo "   fedfleet-burst-rg is gone"
+  echo "   the ephemeral Tailscale node(s) drop out of the tailnet on their own a few minutes after going offline"
   ;;
 *)
   sed -n '2,15p' "$0"; exit 1 ;;
