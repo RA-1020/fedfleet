@@ -109,7 +109,7 @@ down)
   t3=$(now)
   echo "== timeline: remove from k3s $((t1 - t0)) s, destroy $((t3 - t2)) s (from confirming)"
   az group exists -n fedfleet-burst-rg 2>/dev/null | grep -q false && echo "   fedfleet-burst-rg is gone"
-  echo "   the ephemeral Tailscale node(s) drop out of the tailnet on their own a few minutes after going offline"
+  echo "   the ephemeral Tailscale node(s) leave the tailnet on their own 30 to 60 minutes after going offline"
   ;;
 *)
   sed -n '2,15p' "$0"; exit 1 ;;

@@ -67,4 +67,22 @@ Found in run 1 and fixed: the timeline counted the time spent at Tofu's confirma
 destroy showed 1825 s, about 28 minutes of which was the open prompt); `burst.sh` now asks itself
 and times only from the confirmation. And the subnet kept Azure's implicit outbound access (the
 provider's default); it is now private, so first boot reaches the internet only through the
-explicit public IP. Run 2 checks that.
+explicit public IP.
+
+**Run 2 (7 December 2026) - VERIFIED,** with the private subnet and the fixed timeline (timed from
+the confirmation): apply 132 s (resource group 28 s, network about 37 s, VM 48 s), then 56 s to
+`fedfleet-burst-1` Ready: 188 s in all. So first boot reached Tailscale, get.k3s.io and GitHub
+through the explicit public IP alone. Test pod Ready on the burst node in 7 s. `down`: removed from
+k3s in 5 s, destroy 139 s, resource group gone.
+
+| | Run 1 | Run 2 (private subnet) |
+|---|---|---|
+| Apply | 144 s (includes the prompt) | 132 s |
+| End of apply to Ready | 39 s | 56 s |
+| Test pod Ready | 5, 3, 4 s | 7 s |
+| Remove from k3s, destroy | 6 s, about 100 s | 5 s, 139 s |
+
+The Tailscale nodes are ephemeral but still listed for a while after the destroy: Tailscale removes
+ephemeral devices 30 to 60 minutes after their last activity (its documentation), unless they log
+out, which a deleted VM cannot do. Each burst node therefore stays in the admin console for up to
+an hour, offline and unable to rejoin (its key was one-off).
