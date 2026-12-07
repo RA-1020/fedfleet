@@ -1,0 +1,12 @@
+# /etc/sudoers.d/fedfleet-ocarun (0440 root:root), installed by deploy/oracle/break-glass/install.sh.
+# Oracle Run Command executes as the unprivileged user ocarun. This grants it only what a
+# break-glass recovery of the aggregator's access path needs, with exact arguments (sudoers
+# refuses any other arguments when arguments are listed). Nothing here can read secrets,
+# change files or start a shell.
+Cmnd_Alias FF_BREAKGLASS = /usr/bin/systemctl status tailscaled, \
+                           /usr/bin/systemctl restart tailscaled, \
+                           /usr/bin/systemctl status ssh, \
+                           /usr/bin/systemctl restart ssh, \
+                           /usr/bin/tailscale status, \
+                           /usr/bin/tailscale up
+ocarun ALL=(root) NOPASSWD: FF_BREAKGLASS
