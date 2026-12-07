@@ -1,0 +1,6 @@
+# Local only: the state holds the subscription and the first-boot data (single-use, expiring
+# secrets); the provider binaries are downloaded.
+burst.auto.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/
