@@ -77,7 +77,8 @@ echo "   8000 and 9092 reachable"
 echo "== restarting the Mac sites (0 and 1 of 3)"
 scripts/stop_local.sh >/dev/null
 sleep 2
-out="$(scripts/run_sites.sh "$AGG" 2 3)"; echo "$out"
+out="$(scripts/run_sites.sh "$AGG" 2 3)" || { echo "$out"; echo "!! the Mac sites did not start (see above)"; exit 1; }
+echo "$out"
 if grep -q "(insecure" <<<"$out"; then
   echo "!! a Mac site started without TLS keys; the aggregator would reject it. Run from ~/fedfleet with certificates/ and keys/ present."
   scripts/stop_local.sh >/dev/null; exit 1

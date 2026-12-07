@@ -16,6 +16,12 @@ fedfleet_state_snapshot_age_seconds. Both files are replaced atomically (os.repl
 
 Note: when nothing changes, `taken` (the snapshot time) stays old on purpose: it is the time of the
 newest content, which is the recovery point. `checked` is the time of the last successful check.
+
+Guard (2.8 drill, 7 Dec 2026): a copy with FEWER RUNS than the snapshot it would replace is refused
+and the old snapshot kept, because that is what a rebuilt SuperLink's fresh, empty database looks
+like before its volume is restored, and replacing the good snapshot with it would also overwrite the
+Blob copy. Flower 1.38 keeps runs in the table `run` (flwr/supercore/state/schema/linkstate_models.py).
+Pass --allow-fewer-runs to replace it on purpose.
 """
 
 from __future__ import annotations
@@ -62,7 +68,22 @@ def integrity(path: Path) -> str:
         con.close()
 
 
-def snapshot(src: Path, out_dir: Path, now: float | None = None) -> dict:
+def run_count(path: Path) -> int:
+    """Rows in Flower's `run` table; 0 when the table does not exist."""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run'").fetchone():
+            return 0
+        return int(con.execute("SELECT count(*) FROM run").fetchone()[0])
+    finally:
+        con.close()
+
+
+class FewerRuns(RuntimeError):
+    """The new copy has fewer runs than the snapshot it would replace."""
+
+
+def snapshot(src: Path, out_dir: Path, now: float | None = None, allow_fewer_runs: bool = False) -> dict:
     """Take one snapshot. Returns the metadata written (changed: whether state.db was replaced)."""
     now = time.time() if now is None else now
     if not src.exists():
@@ -84,6 +105,13 @@ def snapshot(src: Path, out_dir: Path, now: float | None = None) -> dict:
             raise RuntimeError(f"integrity_check of the copy returned {check!r}; previous snapshot kept")
         digest = sha256(tmp)
         changed = digest != old.get("sha256") or not db_path.exists()
+        runs = run_count(tmp)
+        if changed and db_path.exists() and not allow_fewer_runs:
+            kept = run_count(db_path)
+            if runs < kept:
+                raise FewerRuns(f"the new copy has {runs} run(s), the snapshot {kept}; a fresh database "
+                                "(rebuilt SuperLink, volume not restored yet?) - previous snapshot kept; "
+                                "--allow-fewer-runs replaces it on purpose")
         if changed:
             os.chmod(tmp, 0o600)
             os.replace(tmp, db_path)
@@ -91,7 +119,8 @@ def snapshot(src: Path, out_dir: Path, now: float | None = None) -> dict:
         else:
             taken = float(old.get("taken", now))
         meta = {"taken": round(taken, 3), "checked": round(now, 3), "sha256": digest,
-                "size": db_path.stat().st_size, "integrity": check, "source": str(src)}
+                "size": db_path.stat().st_size, "integrity": check, "runs": run_count(db_path),
+                "source": str(src)}
         mtmp = meta_path.with_suffix(".tmp")
         mtmp.write_text(json.dumps(meta, indent=1) + "\n")
         os.replace(mtmp, meta_path)
@@ -104,14 +133,16 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--db", default="~/fedfleet-state/state.db")
     p.add_argument("--out", default="~/fedfleet-state-backup")
+    p.add_argument("--allow-fewer-runs", action="store_true",
+                   help="replace the snapshot even if the new copy has fewer runs (on purpose only)")
     a = p.parse_args()
     try:
-        m = snapshot(Path(a.db).expanduser(), Path(a.out).expanduser())
+        m = snapshot(Path(a.db).expanduser(), Path(a.out).expanduser(), allow_fewer_runs=a.allow_fewer_runs)
     except (OSError, sqlite3.Error, RuntimeError) as e:
         print(f"state snapshot failed: {type(e).__name__}: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"state snapshot {'written' if m['changed'] else 'unchanged'}: {m['size']:,} B, "
-          f"sha256 {m['sha256'][:12]}, integrity {m['integrity']}")
+          f"sha256 {m['sha256'][:12]}, integrity {m['integrity']}, runs {m['runs']}")
 
 
 if __name__ == "__main__":

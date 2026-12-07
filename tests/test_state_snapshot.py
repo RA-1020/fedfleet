@@ -144,3 +144,42 @@ def test_exporter_reports_snapshot_ages(tmp_path):
     assert "fedfleet_state_snapshot_age_seconds 700.0" in text
     assert "fedfleet_state_snapshot_checked_age_seconds 100.0" in text
     assert "fedfleet_state_snapshot_bytes 4096.0" in text
+
+
+def runs_db(path: Path, runs: int):
+    """A database with Flower's `run` table holding `runs` rows."""
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE IF NOT EXISTS run (run_id INTEGER PRIMARY KEY, note TEXT)")
+    con.execute("DELETE FROM run")
+    con.executemany("INSERT INTO run (note) VALUES (?)", [(f"r{i}",) for i in range(runs)])
+    con.commit()
+    con.close()
+
+
+def test_fresh_database_with_fewer_runs_does_not_replace_the_snapshot(tmp_path):
+    # 2.8 drill: a rebuilt SuperLink writes a fresh database before its volume is restored.
+    src, out = tmp_path / "state.db", tmp_path / "backup"
+    runs_db(src, 5)
+    m = ss.snapshot(src, out, now=1000.0)
+    assert m["changed"] and m["runs"] == 5
+    good = (out / "state.db").read_bytes()
+    src.unlink()
+    runs_db(src, 0)
+    try:
+        ss.snapshot(src, out, now=1300.0)
+        raise AssertionError("expected FewerRuns")
+    except ss.FewerRuns as e:
+        assert "0 run(s), the snapshot 5" in str(e)
+    assert (out / "state.db").read_bytes() == good
+    assert json.loads((out / "state_snapshot.json").read_text())["taken"] == 1000.0
+
+
+def test_more_runs_replace_and_override_allows_fewer(tmp_path):
+    src, out = tmp_path / "state.db", tmp_path / "backup"
+    runs_db(src, 2)
+    ss.snapshot(src, out, now=1000.0)
+    runs_db(src, 3)
+    assert ss.snapshot(src, out, now=1100.0)["runs"] == 3
+    runs_db(src, 1)
+    m = ss.snapshot(src, out, now=1200.0, allow_fewer_runs=True)
+    assert m["changed"] and m["runs"] == 1
