@@ -1,0 +1,42 @@
+#!/bin/bash
+# First boot of an Azure burst node (task 2.2), filled in by main.tf (templatefile) and passed to
+# Azure as custom data; it runs once, as root. It joins the tailnet, then the k3s cluster, with
+# nothing reusable: the Tailscale key is one-off and ephemeral (the node leaves the tailnet when it
+# is deleted), the k3s token is a bootstrap token that can only join agents and expires (decision
+# 0003). Azure keeps custom data with the VM, so a copy read later cannot join anything.
+# Shell variables are written without braces here: templatefile only fills in the dollar-brace ones.
+set -euo pipefail
+exec > >(tee -a /var/log/fedfleet-burst.log) 2>&1
+mkdir -p /var/lib/fedfleet-burst
+date +%s.%N > /var/lib/fedfleet-burst/boot_started
+hostnamectl set-hostname '${hostname}'     # also the k3s node name
+
+curl -fsSL https://tailscale.com/install.sh | sh
+umask 077
+printf '%s' '${ts_auth_key}' > /run/fedfleet-ts-join
+tailscale up --auth-key=file:/run/fedfleet-ts-join --hostname='${hostname}' --ssh
+rm -f /run/fedfleet-ts-join
+TS_IP=$(tailscale ip -4 | head -n1)
+date +%s.%N > /var/lib/fedfleet-burst/tailscale_up
+
+# The k3s server must answer over the tailnet before the agent starts (up to 5 minutes).
+for _ in $(seq 1 60); do
+  if timeout 3 bash -c 'echo > /dev/tcp/${server_ip}/6443' 2>/dev/null; then break; fi
+  sleep 5
+done
+
+# Keep the token file: k3s-agent waits for it at every start; once joined, an expired token is
+# enough (2.8 drill, deploy/k8s/REBUILD.md).
+printf '%s' '${k3s_join_token}' > /root/k3s-token
+chmod 600 /root/k3s-token
+umask 022
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='${k3s_version}' K3S_URL='https://${server_ip}:6443' \
+  K3S_TOKEN_FILE=/root/k3s-token sh -s - agent \
+  --node-ip "$TS_IP" --flannel-iface tailscale0 \
+  --node-label fedfleet.io/cloud=azure --node-label fedfleet.io/role=burst \
+  --node-label fedfleet.io/residency=apac
+date +%s.%N > /var/lib/fedfleet-burst/k3s_started
+
+# Best effort: remove the local copies of the first-boot data (both secrets are spent or expiring).
+rm -f /var/lib/waagent/CustomData /var/lib/cloud/instance/user-data.txt /var/lib/cloud/instance/user-data.txt.i
+echo "first boot done: $(hostname) on $TS_IP"

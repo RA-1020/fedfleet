@@ -1,0 +1,2 @@
+# Copy to burst.auto.tfvars (gitignored) and fill in: az account show --query id -o tsv
+subscription_id = "00000000-0000-0000-0000-000000000000"
