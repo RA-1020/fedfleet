@@ -34,6 +34,10 @@ its run folders, on two volumes.
 - k3s's database, token and encryption key are never copied off the aggregator. Before a risky
   change on the same machine (an upgrade, 13.3) a root-only local archive is still taken for a fast
   rollback (`deploy/k8s/UPGRADE.md`, section 2); it is deleted afterwards.
+- Agents join with a short-lived bootstrap token (`k3s token create --ttl`), which can only join
+  agents and expires, never with the server token. Added after the recovery drill of 7 December
+  2026: the first join (30 November) had most likely used a copy of the server's `node-token`,
+  which by k3s's documentation carries the server token (inferred; the old file was not inspected).
 
 ## Consequences
 

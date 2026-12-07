@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Join fedfleet-site2 (Azure) as a k3s agent. Rohaan starts the VM first.
 # The token is read from a root-only file, never passed on the command line or committed.
+# It is a short-lived BOOTSTRAP token (agents only), never the server token (decision 0003),
+# piped from the aggregator so it is never on screen (deploy/k8s/REBUILD.md, step 2):
+#   ssh ubuntu@fedfleet-agg 'sudo k3s token create --ttl 20m --description site2-join' \
+#     | ssh ubuntu@fedfleet-site2 'sudo sh -c "umask 077; cat > /root/k3s-token"'
+# Keep the file after the join: k3s-agent waits for it at every start ("Waiting for file
+# /root/k3s-token to be created"), although an expired token is enough once joined (2.8 drill).
 # Usage: CONFIRM=yes deploy/k8s/join-agent.sh <server Tailscale IP>
 # Undo: sudo /usr/local/bin/k3s-agent-uninstall.sh
 set -euo pipefail

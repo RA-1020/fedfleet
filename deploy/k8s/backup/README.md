@@ -19,4 +19,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now fedfleet-cluster-sna
 sudo systemctl start fedfleet-cluster-snapshot.service && journalctl -u fedfleet-cluster-snapshot -n 5 --no-pager
 ```
 
-Restore: `deploy/k8s/REBUILD.md`, step 10.
+Restore: `deploy/k8s/REBUILD.md`, steps 0 and 10. Stop the timer before a rebuild: the new SuperLink
+writes a fresh database before its volume is restored. `state_snapshot.py` refuses a copy with fewer
+runs than the snapshot it would replace (2.8 drill, 7 December 2026), so even a missed step keeps the
+good copy.

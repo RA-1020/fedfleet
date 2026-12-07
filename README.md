@@ -149,10 +149,10 @@ rsync -av data/radioml_public_test.pt ubuntu@fedfleet-agg:~/fedfleet/data/
 rsync -av backbone.pt ubuntu@fedfleet-agg:~/fedfleet/
 ```
 
-The backbone must be the same file on every machine (same path, `~/fedfleet/backbone.pt`), because the aggregator evaluates with it. When syncing code to the VM, always exclude `data/` so no site data reaches the aggregator:
+The backbone must be the same file on every machine (same path, `~/fedfleet/backbone.pt`), because the aggregator evaluates with it. When syncing code to the VM, copy only the files git tracks (run it in `~/fedfleet`), so no site data, keys, certificates or local OpenTofu state reach the aggregator:
 
 ```bash
-rsync -av --exclude .venv --exclude .git --exclude __pycache__ --exclude logs --exclude data --exclude certificates --exclude keys ~/fedfleet/ ubuntu@fedfleet-agg:~/fedfleet/
+git ls-files -z | rsync -a --from0 --files-from=- ./ ubuntu@fedfleet-agg:~/fedfleet/
 ```
 
 Train with the cloud aggregator, two sites on the Mac:
