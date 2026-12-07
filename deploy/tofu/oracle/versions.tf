@@ -13,6 +13,6 @@ terraform {
 }
 
 provider "oci" {
-  config_file_profile = var.oci_profile   # ~/.oci/config on the operator's Mac; the key stays there
+  config_file_profile = var.oci_profile # ~/.oci/config on the operator's Mac; the key stays there
   region              = var.region
 }

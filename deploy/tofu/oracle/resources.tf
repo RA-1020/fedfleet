@@ -118,9 +118,10 @@ resource "oci_core_route_table" "private" {
   }
 }
 
-# The public subnet's security list, which applies to the aggregator. Its last ingress rule admits
-# SSH (TCP 22) from anywhere: the console's default when the VCN was made. Kept here exactly as it
-# is; whether to remove it is a separate decision (README.md, "Findings").
+# The public subnet's security list, which applies to the aggregator. Until 7 Dec 2026 it also
+# admitted SSH (TCP 22) from anywhere, the console's default when the VCN was made; that rule was
+# removed in the console once Run Command break-glass access was verified (README.md, "Findings").
+# Only the two ICMP rules remain; type 3 code 4 keeps path-MTU discovery working.
 resource "oci_core_security_list" "default" {
   compartment_id = var.ids.tenancy
   display_name   = "Default Security List for fedfleet-vcn"
@@ -153,17 +154,6 @@ resource "oci_core_security_list" "default" {
     icmp_options {
       code = 4
       type = 3
-    }
-  }
-  ingress_security_rules {
-    description = ""
-    protocol    = "6"
-    source      = "0.0.0.0/0"
-    source_type = "CIDR_BLOCK"
-    stateless   = false
-    tcp_options {
-      max = 22
-      min = 22
     }
   }
   lifecycle {

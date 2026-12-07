@@ -37,12 +37,24 @@ provider lock file (`.terraform.lock.hcl`) is committed, so every run uses the s
 
 ## Findings
 
-- **SSH is open to the internet at Oracle's level.** The public subnet's security list (the VCN's
-  default) admits TCP 22 from `0.0.0.0/0`, the console's default when the VCN was created, and the
-  host firewall admits 22 as well. SSH accepts keys only (`sshd -T` on 2 Dec 2026: password and
+- **SSH was open to the internet at Oracle's level; closed on 7 Dec 2026.** The public subnet's
+  security list (the VCN's default) admitted TCP 22 from `0.0.0.0/0`, the console's default when
+  the VCN was created. SSH accepted keys only (`sshd -T` on 2 Dec 2026: password and
   keyboard-interactive off, root without password), and all administration uses Tailscale SSH, so
-  this rule is not needed. Removing it is a change to the live perimeter for Hashim's tenancy and
-  is left as a separate decision; the code describes it as it is.
+  the rule was not needed. It was removed in the console after the Run Command break-glass path
+  (`deploy/oracle/break-glass/`) had been verified, in this order:
+  1. `status-check` (Run Command, 7 Dec 2026, 20:03:25 UTC), as `ocarun` through the narrow sudo
+     rule: `tailscaled` and `ssh` both `active (running)`; general sudo refused (earlier
+     `recovery-check`, 19:15:22 UTC).
+  2. The single ingress rule *0.0.0.0/0, TCP, destination port 22* deleted from the Default
+     Security List; the two ICMP rules and the egress rule untouched.
+  3. Checked from the operator's Mac: `nc -vz -w 5 <public IP> 22` timed out;
+     `ssh ubuntu@<tailnet IP> hostname` still answered `fedfleet-vcn`; `tofu plan` showed the
+     change as drift (`~ oci_core_security_list.default`, 0 to add, 1 to change, 0 to destroy)
+     before `resources.tf` was updated to match.
+
+  The host firewall on the aggregator still admits TCP 22; with the Oracle rule gone it is no
+  longer reachable from the internet, and closing it too is a later, separate step.
 - The private subnet, its route table, NAT and service gateways are unused by FedFleet (created
   with the VCN by the console wizard).
 
