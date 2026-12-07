@@ -28,10 +28,14 @@ for diagnosis without further rights.
 ## Test through Run Command (after installing)
 
 ```
-sudo -n /usr/bin/tailscale status | head -3; sudo -n /usr/bin/systemctl status tailscaled --no-pager | head -3; sudo -n /usr/bin/id && echo GENERAL-SUDO-NOT-EXPECTED || echo general-sudo-refused
+sudo -n /usr/bin/tailscale status | head -3; sudo -n /usr/bin/systemctl status tailscaled | head -3; sudo -n /usr/bin/id && echo GENERAL-SUDO-NOT-EXPECTED || echo general-sudo-refused
 ```
 
 Expected: the tailnet status, `active (running)`, and `general-sudo-refused`.
+
+Run the allowed commands exactly as listed in `fedfleet-ocarun`: sudo matches the arguments
+exactly, so an extra flag such as `--no-pager` is refused. No pager starts under Run Command,
+because its output is not a terminal.
 
 ## Limits
 
