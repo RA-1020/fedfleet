@@ -18,7 +18,7 @@ cd "$(dirname "$0")/../.."   # repo root, so deploy/k8s/audit.yaml resolves wher
 UPGRADE="${UPGRADE:-no}"
 SUF=""; [ "$UPGRADE" = "yes" ] && SUF="-upgrade-$(date +%Y%m%d-%H%M)"
 
-K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as join-agent.sh; re-check the channel on the day
+K3S_VERSION="v1.37.3+k3s1"   # pinned (stable on 8 Dec 2026); same as join-agent.sh; re-check the channel on the day
 POD_CIDR="10.42.0.0/16"
 
 # The live aggregator must be healthy and accepting sites: both services active, :9092 listening.
