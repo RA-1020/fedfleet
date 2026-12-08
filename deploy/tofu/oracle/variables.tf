@@ -32,5 +32,7 @@ variable "ids" {
     nat_public_ip         = string
     service_gateway       = string
     oracle_services       = string
+    runcommand_dg         = string
+    runcommand_policy     = string
   })
 }
