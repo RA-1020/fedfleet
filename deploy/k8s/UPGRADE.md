@@ -16,7 +16,8 @@ real-cluster numbers. Steps marked **not practised** have only been written down
 curl -s -o /dev/null -w '%{redirect_url}\n' https://update.k3s.io/v1-release/channels/stable
 ```
 
-On 2 Dec 2026 this was `v1.37.2+k3s1`, the version we run: nothing to do. When it is newer, read the
+On 2 Dec 2026 this was `v1.37.2+k3s1`, the version we run: nothing to do. On 8 Dec it was
+`v1.37.3+k3s1`, and the cluster was upgraded that evening (section 9). When it is newer, read the
 k3s release notes for that tag and check:
 
 - Kubernetes moves at most **one minor version** per upgrade (1.37 to 1.38, never 1.37 to 1.39); the
@@ -46,8 +47,9 @@ k3s release notes for that tag and check:
 5. Rollback points, written into the slot's notes:
    - `k3s --version` on both nodes;
    - `helm history fedfleet -n fedfleet | tail -1` (the revision) and the image tag in values-real.yaml;
-   - a copy of the server's datastore (**not practised**). k3s keeps running pods when the service
-     stops, so this does not stop FedFleet's pods; the live aggregator is not part of k3s:
+   - a copy of the server's datastore (practised 8 Dec 2026: k3s stopped for 11 s, both nodes stayed
+     Ready, the pods kept running, the live aggregator stayed active). k3s keeps running pods when the
+     service stops, so this does not stop FedFleet's pods; the live aggregator is not part of k3s:
      ```bash
      sudo systemctl stop k3s
      sudo sh -c 'umask 077; tar -czf /root/k3s-server-before-<new version>.tgz -C /var/lib/rancher/k3s/server db token cred tls'
@@ -77,12 +79,14 @@ sudo k3s kubectl drain <node> --ignore-daemonsets --delete-emptydir-data --timeo
   also stops KEDA: site 2 stays at whatever replica count it has (0 or 1) and does not follow the
   Azure VM up or down until fedfleet-vcn is uncordoned. Do not start or stop the Azure VM in that window.
 
-## 4. Server node first (fedfleet-vcn) — not practised
+## 4. Server node first (fedfleet-vcn) — practised 8 Dec 2026 (section 9)
 
 ```bash
 sudo k3s kubectl drain fedfleet-vcn --ignore-daemonsets --delete-emptydir-data --timeout=300s
-CONFIRM=yes UPGRADE=yes deploy/k8s/install-server.sh      # on fedfleet-vcn, from the repo
-sudo k3s kubectl get nodes -o wide                          # fedfleet-vcn Ready, VERSION = new
+# on fedfleet-vcn: a transient unit, so a dropped SSH session does not kill the reinstall halfway
+sudo systemd-run --unit fedfleet-k3s-upgrade --uid=ubuntu --gid=ubuntu --setenv=HOME=/home/ubuntu \
+  --setenv=CONFIRM=yes --setenv=UPGRADE=yes --wait --collect --pipe /home/ubuntu/fedfleet/deploy/k8s/install-server.sh
+sudo k3s kubectl get nodes -o wide                          # fedfleet-vcn VERSION = new (see below)
 sudo k3s kubectl get pods -A                                # all Running except the pinned FedFleet pods
 sudo k3s kubectl uncordon fedfleet-vcn
 sudo k3s kubectl -n fedfleet get pods                       # SuperLink Running again
@@ -95,11 +99,17 @@ install's saved files (`~/iptables-before-k3s.txt` etc.) by writing new ones wit
 `-upgrade-<date>` suffix. While the server is drained, cluster add-ons without a nodeSelector
 (CoreDNS, local-path-provisioner, metrics-server) move to the agent.
 
-## 5. Then the agent (fedfleet-site2) — not practised
+Wait for the node's VERSION column, not for `Ready`: a cordoned node reads `Ready,SchedulingDisabled`,
+so a check for " Ready" passes at once, and right after the reinstall the node still reported the old
+version for a short while (8 Dec: `k3s --version` already new, node list still v1.37.2).
+
+## 5. Then the agent (fedfleet-site2) — practised 8 Dec 2026 (section 9)
 
 ```bash
 sudo k3s kubectl drain fedfleet-site2 --ignore-daemonsets --delete-emptydir-data --timeout=300s   # on the server
-CONFIRM=yes UPGRADE=yes deploy/k8s/join-agent.sh <server Tailscale IP>                           # on fedfleet-site2
+sudo systemd-run --unit fedfleet-k3s-agent-upgrade --uid=ubuntu --gid=ubuntu --setenv=HOME=/home/ubuntu \
+  --setenv=CONFIRM=yes --setenv=UPGRADE=yes --wait --collect --pipe \
+  /home/ubuntu/fedfleet/deploy/k8s/join-agent.sh <server Tailscale IP>                           # on fedfleet-site2
 sudo k3s kubectl get nodes -o wide                                                                 # both Ready, both new
 sudo k3s kubectl uncordon fedfleet-site2
 ```
@@ -152,3 +162,46 @@ a run (3 rounds, `min-nodes` 2, the default), held 113 s, uncordoned.
 - After the uncordon: `helm test` Succeeded; a new run had 3/3 replies and 0.2030 / 0.2485 / 0.2636.
 - Not practised on k3d: an in-place k3s upgrade, draining the server node, the datastore archive and
   its restore, the k3s rollback, the chaos drill.
+
+## 9. Real cluster, 8 Dec 2026: v1.37.2+k3s1 to v1.37.3+k3s1 - VERIFIED
+
+Slot 20:23-21:05 PKT (15:23-16:05 UTC), Rohaan. Version PR #110. Kubernetes 1.37.2 to 1.37.3, a patch
+release; its notes list kine v0.17.8 and SQLite 3.54.1 and no removed flags. Hybrid federation: sites
+0 and 1 on the Mac through NodePort 30092, site 2 in the cluster on fedfleet-site2.
+
+Before: both nodes v1.37.2+k3s1 (f6973cb8), Ready; Helm revision 1; image sha-3246273; no run on the
+cluster or the live aggregator, elastic queue empty (only two old files under `queue/failed/`); state
+snapshot 1 min 23 s old, cluster snapshot 4 min 23 s old.
+
+| Step | fedfleet-vcn (server) | fedfleet-site2 (agent) |
+|---|---|---|
+| Datastore archive (k3s stopped) | 11 s; archive 7.2 MB, `-rw------- root root` | - |
+| Drain | 32 s (KEDA, Chaos Mesh controller, SuperLink to Pending/agent) | 32 s |
+| Reinstall (systemd unit runtime) | 2 min 46 s | 27.6 s |
+| Node reports the new version | under 2 min after the reinstall (not timed: the readiness loop matched `Ready,SchedulingDisabled`) | 2 s after the reinstall |
+| FedFleet pod Ready after uncordon | SuperLink: under 1 min (not timed) | site 2: 4 s |
+
+- The live aggregator (fedfleet-superlink, fedfleet-control-api, :9092) and the live site 2
+  (fedfleet-site) stayed active throughout, per the scripts' own checks before and after.
+- After the server upgrade k3s ran a `helm-install-gateway-api-crd` job (the release bumps the
+  bundled Gateway API to 1.7.0); it completed. FedFleet does not use Gateway API.
+- After both drains nearly all pods ran on fedfleet-vcn; the scheduler does not move them back.
+
+Runs (`submit-job-real.yaml`, 3 rounds, same config):
+
+| Round | Before: upgrade-before (15465671970790546105) | After: upgrade-after (3986026465772656151) |
+|---|---|---|
+| 1 | 3/3, 0.48025, 33.8 s | 3/3, 0.48025, 30.2 s |
+| 2 | 3/3, 0.4915, 28.7 s | 3/3, 0.4915, 22.4 s |
+| 3 | 3/3, 0.497, 26.0 s | 3/3, 0.497, 20.2 s |
+
+Both `finished:completed`; accuracies identical. `helm test` after: Succeeded.
+
+Chaos drill after (`scripts/chaos_k8s.sh site upgrade-chaos`, 6 rounds, site 2 pod killed after
+round 2): new pod +0.9 s, Ready +3.3 s, 1 site listed online +8.1 s, site 2 reconnected
+(online-at) +11.7 s. Rounds 0.48025 / 0.4915 / 0.4915 (2/3 replies) / 0.497 / 0.50875 / 0.51, the
+same as the 30 Nov drill (chaos-site-b). Recovery was slower than on 30 Nov (Ready +1.7 s, online-at
++5.9 s); one run each, so not attributed to the upgrade.
+
+Not done: the k3s rollback (section 7) was not needed and stays unpractised. The archive
+`/root/k3s-server-before-v1.37.3.tgz` stays on fedfleet-vcn until the next upgrade.
