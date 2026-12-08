@@ -18,6 +18,13 @@ resource requires a `source_details` block that a volume made with its instance 
 importing it separately fails. The security list
 is therefore checked in code too, next to `deploy/perimeter/`'s check of the host firewall.
 
+Also imported (8 Dec 2026, `identity.tf`): the dynamic group and policy `fedfleet-agg-runcommand`
+that give the aggregator Oracle's Run Command, the break-glass path used once public SSH was
+closed (`deploy/oracle/break-glass/`). The dynamic group matches the aggregator's instance only;
+the policy lets that instance run commands addressed to itself and nothing else. The read-only
+key could read both (`read all-resources` covers identity resources), and `tofu plan` reported
+**2 to import, 0 to add, 0 to change, 0 to destroy** against the cleaned code.
+
 ## Use (on the operator's Mac)
 
 1. `brew install opentofu oci-cli`; profile `FEDFLEET` in `~/.oci/config` (key

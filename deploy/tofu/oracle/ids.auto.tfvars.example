@@ -17,4 +17,6 @@ ids = {
   nat_public_ip         = "ocid1.publicip.oc1.ap-mumbai-1.<...>"
   service_gateway       = "ocid1.servicegateway.oc1.ap-mumbai-1.<...>"
   oracle_services       = "ocid1.service.oc1.ap-mumbai-1.<...>"
+  runcommand_dg         = "ocid1.dynamicgroup.oc1..<...>"
+  runcommand_policy     = "ocid1.policy.oc1..<...>"
 }

@@ -47,3 +47,15 @@ import {
   to = oci_core_service_gateway.main
   id = var.ids.service_gateway
 }
+
+# Run Command break-glass (deploy/oracle/break-glass/, identity.tf): the dynamic group that matches the
+# aggregator and the policy that lets it run commands. Made in the console on 7 Dec 2026;
+# adopted here so the access path is described in code like the rest.
+import {
+  to = oci_identity_dynamic_group.runcommand
+  id = var.ids.runcommand_dg
+}
+import {
+  to = oci_identity_policy.runcommand
+  id = var.ids.runcommand_policy
+}
