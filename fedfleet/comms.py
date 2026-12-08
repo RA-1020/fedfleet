@@ -52,6 +52,41 @@ DP_WEIGHT_KEY = "dp-weight"
 DP_FRACTION = 1e-6
 
 
+def accounting_params(dp: dict) -> tuple[float, int]:
+    """(noise multiplier, population) of the Gaussian event one DP round composes.
+
+    central: the aggregator adds noise of std z * C / n to the mean of n clipped updates; one
+    site joining or leaving changes the sum by at most C, so the event is (z, n sites).
+    local: each site adds noise of std z * C to its own clipped update and the aggregator adds
+    none. Local DP protects a site against the aggregator itself, so the neighbouring inputs
+    are any two datasets of that one site: two clipped updates can be 2C apart. A Gaussian of
+    std z * C with sensitivity 2C is the unit-sensitivity Gaussian with multiplier z / 2, and
+    nothing is sampled, so the event is (z / 2, population 1), composed once per round in
+    which the site sends. The epsilon is per site, not for the federation.
+    """
+    if str(dp.get("mode", "central")) == "local":
+        return float(dp["noise_multiplier"]) / 2.0, 1
+    return float(dp["noise_multiplier"]), int(dp["sites"])
+
+
+def new_accountant(dp: dict):
+    """Flower's RDP accountant for this run's DP settings (see accounting_params)."""
+    from flwr.serverapp import NeighboringRelation, PrivacyConfig, RdpAccountant, SamplingMethod
+    _, population = accounting_params(dp)
+    return RdpAccountant(PrivacyConfig(
+        target_delta=float(dp["delta"]), population_size=population,
+        neighboring_relation=NeighboringRelation.ADD_OR_REMOVE_ONE,
+        sampling_method=SamplingMethod.NO_AMPLIFICATION,
+        max_epsilon=dp.get("max_epsilon")))
+
+
+def round_event(dp: dict):
+    """The Gaussian event of one DP round (see accounting_params)."""
+    from flwr.supercore.privacy_accounting import GaussianPrivacyEvent
+    z, population = accounting_params(dp)
+    return GaussianPrivacyEvent(noise_multiplier=z, sample_size=population, population_size=population)
+
+
 def affordable_releases(dp: dict, dp_state: dict | None, budget: float, wanted: int) -> tuple[int, float, float]:
     """How many more DP releases fit under max_epsilon (Flower's budget), given the ledger so far.
 
@@ -60,35 +95,28 @@ def affordable_releases(dp: dict, dp_state: dict | None, budget: float, wanted: 
     function first and runs only the rounds that fit, so the run ends cleanly at the last one;
     Flower's check stays armed behind it. Same accountant, same event, same "> limit" test.
 
-    Every round releases at most one noised model and composes the same Gaussian event
-    (noise multiplier z, all `sites` sampled from a population of `sites`), so the epsilon
-    after k more releases is known before the run starts. A round with fewer replies
-    releases nothing and spends nothing, so the real epsilon can only be lower.
+    Every round composes at most one identical Gaussian event (round_event: the aggregator's
+    release under central DP, each site's own release under local DP), so the epsilon after
+    k more rounds is known before the run starts. A round that releases nothing spends
+    nothing, so the real epsilon can only be lower.
     Returns (k, epsilon now, epsilon after k releases); k is at most `wanted`.
     """
-    from flwr.serverapp import NeighboringRelation, PrivacyConfig, RdpAccountant, SamplingMethod
-    from flwr.supercore.privacy_accounting import GaussianPrivacyEvent
-
-    def fresh() -> RdpAccountant:
-        acc = RdpAccountant(PrivacyConfig(
-            target_delta=float(dp["delta"]), population_size=int(dp["sites"]),
-            neighboring_relation=NeighboringRelation.ADD_OR_REMOVE_ONE,
-            sampling_method=SamplingMethod.NO_AMPLIFICATION,
-            max_epsilon=dp.get("max_epsilon")))
+    def fresh():
+        acc = new_accountant(dp)
         if dp_state is not None:
             acc.load_state_dict(dp_state)
         return acc
 
-    def eps(acc: RdpAccountant) -> float:
+    def eps(acc) -> float:
         spent = acc.get_privacy_spent()
         return 0.0 if spent.num_releases == 0 else float(spent.epsilon)
 
     acc = fresh()
     now = eps(acc)
-    n, z = int(dp["sites"]), float(dp["noise_multiplier"])
+    event = round_event(dp)
     k, after = 0, now
     while k < wanted:
-        acc.compose(GaussianPrivacyEvent(noise_multiplier=z, sample_size=n, population_size=n))
+        acc.compose(event)
         e = eps(acc)
         if e > budget:
             break
@@ -126,11 +154,17 @@ class CommsFedAvg(Strategy):
     checkpoint must hold the noised model that is actually released, so the logging,
     compression decoding and checkpointing happen out here, around the inner strategy.
 
-    dp = {"noise_multiplier", "clip_norm", "sites", "delta"} or None. Sites clip their own
-    update to clip_norm (fedfleet/client_app.py); the wrapper adds Gaussian noise of
-    standard deviation noise_multiplier * clip_norm / sites to the averaged model, and the
-    accountant (noise_multiplier > 0) tracks epsilon at the given delta. Accounting needs
-    exactly `sites` replies in every round, so a DP run tolerates no dropouts.
+    dp = {"noise_multiplier", "clip_norm", "sites", "delta", "mode"} or None. Sites clip their
+    own update to clip_norm (fedfleet/client_app.py).
+    mode "central" (default): the wrapper adds Gaussian noise of standard deviation
+    noise_multiplier * clip_norm / sites to the averaged model, and the accountant
+    (noise_multiplier > 0) tracks epsilon at the given delta. Accounting needs exactly
+    `sites` replies in every round, so a DP run tolerates no dropouts.
+    mode "local": each site also adds noise of standard deviation noise_multiplier *
+    clip_norm to its own update before sending; the aggregator averages with equal weights
+    and adds nothing. The accountant tracks each site's own epsilon (accounting_params),
+    composing one release per round in which any site replied: an upper bound for every
+    site, since a site that missed a round released nothing in it.
     """
 
     def __init__(self, metrics_dir: str, head_only: bool, round_offset: int = 0,
@@ -149,18 +183,13 @@ class CommsFedAvg(Strategy):
         fedavg = FedAvg(**kwargs)
         self.dp = dp
         self.accountant = None
+        self.local_dp = bool(dp) and str(dp.get("mode", "central")) == "local"
         if dp:
             if dp["noise_multiplier"] > 0:
-                from flwr.serverapp import (NeighboringRelation, PrivacyConfig, RdpAccountant,
-                                            SamplingMethod)
                 # max_epsilon is Flower's own budget: its DP wrapper raises PrivacyBudgetExhausted
                 # before a release that would pass it, and the saved ledger keeps it, so a resumed
                 # run must use the same value (Flower refuses a ledger with another config).
-                self.accountant = RdpAccountant(PrivacyConfig(
-                    target_delta=float(dp["delta"]), population_size=int(dp["sites"]),
-                    neighboring_relation=NeighboringRelation.ADD_OR_REMOVE_ONE,
-                    sampling_method=SamplingMethod.NO_AMPLIFICATION,
-                    max_epsilon=dp.get("max_epsilon")))
+                self.accountant = new_accountant(dp)
                 if dp_state is not None:
                     # Resumed run: continue the privacy ledger of the rounds already released.
                     # Raises ValueError if delta or the number of sites changed since then.
@@ -168,9 +197,13 @@ class CommsFedAvg(Strategy):
             elif dp_state is not None:
                 raise ValueError("this run's earlier rounds were accounted with noise; "
                                  "resuming it with noise multiplier 0 would release unaccounted models")
-            self.inner: Strategy = DifferentialPrivacyClientSideFixedClipping(
-                fedavg, float(dp["noise_multiplier"]), float(dp["clip_norm"]), int(dp["sites"]),
-                accountant=self.accountant)
+            if self.local_dp:
+                # The noise is already in every update; the aggregator only averages.
+                self.inner: Strategy = fedavg
+            else:
+                self.inner = DifferentialPrivacyClientSideFixedClipping(
+                    fedavg, float(dp["noise_multiplier"]), float(dp["clip_norm"]), int(dp["sites"]),
+                    accountant=self.accountant)
         else:
             self.inner = fedavg
         # Rate card for cost per round (fedfleet/cost.py); None = no cost columns.
@@ -238,6 +271,10 @@ class CommsFedAvg(Strategy):
         # so FedAvg averages weights exactly as in the uncompressed case.
         for m in ok:
             decode_content(m.content, self._sent_arrays)
+        if self.local_dp and self.accountant is not None and ok:
+            # Under local DP the sites have released their noised updates by sending them,
+            # whether or not this round is aggregated: account before deciding.
+            self.accountant.compose(round_event(self.dp))
         if len(ok) < self.min_replies:
             # Nothing reaches the inner strategy, so under DP no noise is drawn and no privacy
             # is spent for this round.
@@ -249,8 +286,14 @@ class CommsFedAvg(Strategy):
         if metrics is not None:
             self._row["train_loss"] = metrics.get("train_loss")
         if self.dp:
-            spent = self.inner.privacy_spent() if self.accountant is not None else None
+            if self.accountant is None:
+                spent = None
+            elif self.local_dp:
+                spent = self.accountant.get_privacy_spent()
+            else:
+                spent = self.inner.privacy_spent()
             self._row["dp"] = {
+                "mode": "local" if self.local_dp else "central",
                 "noise_multiplier": float(self.dp["noise_multiplier"]),
                 "clip_norm": float(self.dp["clip_norm"]),
                 "sites": int(self.dp["sites"]),
@@ -330,7 +373,8 @@ class CommsFedAvg(Strategy):
                  "state_dict": arrays.to_torch_state_dict(),
                  # The privacy ledger travels with the model it describes, so a resumed DP run
                  # keeps counting epsilon instead of restarting from zero (JSON text: plain data).
-                 "dp_accountant": self.dp_state_json()}
+                 "dp_accountant": self.dp_state_json(),
+                 "dp_mode": ("local" if self.local_dp else "central") if self.dp else None}
         # Write to a temporary file, then rename: a crash in the middle of saving can
         # never leave a half-written latest_checkpoint.pt behind.
         tmp = self.dir / "latest_checkpoint.pt.tmp"
@@ -373,7 +417,9 @@ class CommsFedAvg(Strategy):
             print(f"[FedFleet]   not aggregated: {r['skipped']}; the previous global model is kept")
         if "dp" in r:
             d = r["dp"]
-            eps = "not accounted (no noise)" if d["epsilon"] is None else f"epsilon {d['epsilon']:.3g} at delta {d['delta']:g}"
+            per_site = " per site (local DP)" if d.get("mode") == "local" else ""
+            eps = ("not accounted (no noise)" if d["epsilon"] is None
+                   else f"epsilon {d['epsilon']:.3g}{per_site} at delta {d['delta']:g}")
             print(f"[FedFleet]   privacy: noise {d['noise_multiplier']}, clip {d['clip_norm']}, {eps}")
         if "cost" in r:
             c = r["cost"]

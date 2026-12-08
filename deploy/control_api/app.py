@@ -207,6 +207,8 @@ class RunRequest(BaseModel):
     error_feedback: bool = True
     seed: int = Field(-1, ge=-1, le=1_000_000)
     dp: bool = False
+    dp_mode: Literal["central", "local"] = Field("central", description="central: the aggregator adds the "
+                                                 "noise; local: each site adds its own (epsilon per site)")
     dp_noise_multiplier: float = Field(1.0, ge=0.0, le=10.0)
     dp_clip_norm: float = Field(1.5, gt=0.0, le=100.0)
     dp_delta: float = Field(1e-5, gt=0.0, lt=1.0)
@@ -256,13 +258,17 @@ def _next_release_exceeds(last_dp: dict, max_epsilon: float) -> tuple[bool, floa
     wrapper and FedFleet's aggregator apply. Returns (exceeds, epsilon so far)."""
     from flwr.serverapp import NeighboringRelation, PrivacyConfig, RdpAccountant, SamplingMethod
     from flwr.supercore.privacy_accounting import GaussianPrivacyEvent
-    n = int(last_dp["sites"])
+    # Same event as fedfleet/comms.py accounting_params: local DP accounts each site's own
+    # release (multiplier z / 2 for sensitivity 2C, nothing sampled).
+    if last_dp.get("mode") == "local":
+        n, z = 1, float(last_dp["noise_multiplier"]) / 2.0
+    else:
+        n, z = int(last_dp["sites"]), float(last_dp["noise_multiplier"])
     acc = RdpAccountant(PrivacyConfig(
         target_delta=float(last_dp["delta"]), population_size=n,
         neighboring_relation=NeighboringRelation.ADD_OR_REMOVE_ONE,
         sampling_method=SamplingMethod.NO_AMPLIFICATION))
-    event = GaussianPrivacyEvent(noise_multiplier=float(last_dp["noise_multiplier"]),
-                                 sample_size=n, population_size=n)
+    event = GaussianPrivacyEvent(noise_multiplier=z, sample_size=n, population_size=n)
     releases = int(last_dp.get("releases") or 0)
     if releases:
         acc.compose(event, releases)
@@ -299,7 +305,7 @@ def _run_config(req: RunRequest, metrics_dir: str) -> str:
         "rates-path": str(DIR / "deploy" / "rates.toml"),
         "compression": req.compression, "topk-ratio": req.topk_ratio,
         "error-feedback": req.error_feedback, "seed": req.seed,
-        "dp": req.dp, "dp-noise-multiplier": req.dp_noise_multiplier,
+        "dp": req.dp, "dp-mode": req.dp_mode, "dp-noise-multiplier": req.dp_noise_multiplier,
         "dp-clip-norm": req.dp_clip_norm, "dp-delta": req.dp_delta,
         "dp-max-epsilon": req.dp_max_epsilon,
         "resume": req.resume, "secagg": req.secagg,
@@ -346,6 +352,9 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         raise HTTPException(422, "dp cannot be combined with compression: compression and error "
                                  "feedback change the update after clipping, so the clipping bound "
                                  "and epsilon would not hold")
+    if req.dp and req.dp_mode == "local" and req.secagg:
+        raise HTTPException(422, "dp_mode local is not available with secagg: FedFleet's SecAgg+ path "
+                                 "adds central noise after unmasking")
     if req.dp_max_epsilon > 0 and not (req.dp and req.dp_noise_multiplier > 0):
         raise HTTPException(422, "dp_max_epsilon needs dp=true and dp_noise_multiplier above 0: "
                                  "without noise epsilon is unbounded")
@@ -365,6 +374,9 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         if was_noisy != now_noisy:
             raise HTTPException(409, "resume with the same privacy settings as the original run: "
                                      + ("it ran with DP noise" if was_noisy else "it ran without DP noise"))
+        if was_noisy and (last_dp.get("mode") or "central") != req.dp_mode:
+            raise HTTPException(409, "resume a DP run with its original dp_mode "
+                                     f"({last_dp.get('mode') or 'central'})")
         if was_noisy and (abs(float(last_dp.get("noise_multiplier", 0)) - req.dp_noise_multiplier) > 1e-12
                           or abs(float(last_dp.get("delta", 0)) - req.dp_delta) > 1e-15):
             raise HTTPException(409, "resume a DP run with its original noise multiplier and delta "
@@ -437,5 +449,5 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         "request": req.model_dump()}) + "\n")
     request.state.audit["run_id"] = m.group(1)
     return {"run_id": m.group(1), "run": f"fedfleet-runs-{req.name}", "rounds": req.rounds,
-            "min_nodes": req.min_nodes, "compression": req.compression, "dp": req.dp,
+            "min_nodes": req.min_nodes, "compression": req.compression, "dp": req.dp, "dp_mode": req.dp_mode if req.dp else None,
             "dp_max_epsilon": req.dp_max_epsilon or None, "resume": req.resume, "secagg": req.secagg, "rounds_done_before": done, "watch": f"/runs/fedfleet-runs-{req.name}"}

@@ -153,3 +153,24 @@ def clip_update(new: ArrayRecord, old: ArrayRecord, clip_norm: float) -> tuple[A
         delta = arr.numpy().astype(np.float64) - base.astype(np.float64)
         out[key] = Array((base.astype(np.float64) + delta * scale).astype(arr.numpy().dtype))
     return ArrayRecord(out), True
+
+
+def add_gaussian_noise(new: ArrayRecord, std: float,
+                       rng: np.random.Generator | None = None) -> ArrayRecord:
+    """Return new with independent N(0, std^2) noise added to every exchanged value.
+
+    The noise lands on the update (new - received), since the received weights are fixed.
+    Local differential privacy: a site adds this to its own (already clipped) update before
+    the update leaves it, so the aggregator only ever sees the noised update. The generator
+    defaults to fresh operating-system entropy, never a training seed: noise that a seed can
+    reproduce gives no privacy.
+    """
+    if std < 0:
+        raise ValueError("std must not be negative")
+    rng = np.random.default_rng() if rng is None else rng
+    out = {}
+    for key, arr in new.items():
+        a = arr.numpy()
+        noisy = a.astype(np.float64) + rng.normal(0.0, std, size=a.shape)
+        out[key] = Array(noisy.astype(a.dtype))
+    return ArrayRecord(out)

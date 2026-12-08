@@ -152,6 +152,8 @@ def render(runs: list[Run]) -> str:
         metric("fedfleet_dp_delta", "gauge", "Delta at which epsilon is reported", L, dp.get("delta") if dp else None)
         metric("fedfleet_dp_noise_multiplier", "gauge", "Gaussian noise multiplier", L, dp.get("noise_multiplier"))
         metric("fedfleet_dp_clip_norm", "gauge", "L2 clipping bound on each site update", L, dp.get("clip_norm"))
+        metric("fedfleet_dp_local", "gauge", "1 = local DP (noise at each site, epsilon per site), 0 = central DP",
+               L, (1 if dp.get("mode") == "local" else 0) if dp else None)
         clipped = [s.get("clipped") for s in row.get("sites", []) if s.get("clipped") is not None]
         metric("fedfleet_dp_sites_clipped", "gauge", "Sites whose update was clipped in the latest round", L,
                sum(clipped) if clipped else None)

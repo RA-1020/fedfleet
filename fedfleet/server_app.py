@@ -37,6 +37,7 @@ def main(grid: Grid, context: Context) -> None:
     ckpt = Path(metrics_dir) / "latest_checkpoint.pt"
     done_rounds = 0
     saved_dp: str | None = None   # privacy ledger saved with the checkpoint (DP runs with noise)
+    saved_dp_mode = "central"     # which DP mode that ledger counts (central or local)
     if bool(cfg["resume"]):
         if not ckpt.exists():
             print(f"[FedFleet] resume requested but {ckpt} not found; starting from round 1")
@@ -46,6 +47,7 @@ def main(grid: Grid, context: Context) -> None:
                 state = saved["state_dict"]
                 done_rounds = int(saved["round"])
                 saved_dp = saved.get("dp_accountant")
+                saved_dp_mode = saved.get("dp_mode") or "central"
                 print(f"[FedFleet] resuming from checkpoint of round {done_rounds}")
             else:
                 print("[FedFleet] checkpoint was saved in the other mode (head-only or full "
@@ -78,9 +80,14 @@ def main(grid: Grid, context: Context) -> None:
     if bool(cfg.get("dp", False)):
         dp = {"noise_multiplier": float(cfg.get("dp-noise-multiplier", 1.0)),
               "clip_norm": float(cfg.get("dp-clip-norm", 1.5)),
-              "sites": min_nodes, "delta": float(cfg.get("dp-delta", 1e-5))}
-        print(f"[FedFleet] differential privacy: noise multiplier {dp['noise_multiplier']}, "
-              f"clip norm {dp['clip_norm']}, {min_nodes} sites, equal weights, delta {dp['delta']:g}")
+              "sites": min_nodes, "delta": float(cfg.get("dp-delta", 1e-5)),
+              "mode": str(cfg.get("dp-mode", "central"))}
+        if dp["mode"] not in ("central", "local"):
+            print(f"[FedFleet] dp-mode must be central or local, not {dp['mode']!r}; not starting")
+            return
+        print(f"[FedFleet] differential privacy ({dp['mode']}): noise multiplier {dp['noise_multiplier']}, "
+              f"clip norm {dp['clip_norm']}, {min_nodes} sites, equal weights, delta {dp['delta']:g}"
+              + ("; noise added at each site, epsilon per site" if dp["mode"] == "local" else ""))
     if dp is not None and compression != "none":
         # The DP guarantee needs every site's update to stay within the clipping norm. Compression
         # changes the update after clipping: int8 rounding can grow it, and error feedback adds
@@ -99,6 +106,10 @@ def main(grid: Grid, context: Context) -> None:
     if done_rounds and saved_dp is not None and not noisy:
         print("[FedFleet] this checkpoint comes from a DP run with noise; resume it with the same "
               "dp settings (dp=true, same noise multiplier, delta and sites). Not resuming.")
+        return
+    if done_rounds and saved_dp is not None and saved_dp_mode != dp["mode"]:
+        print(f"[FedFleet] this run's privacy ledger counts {saved_dp_mode} DP; resume it with "
+              f"dp-mode = {saved_dp_mode}. Not resuming.")
         return
     if done_rounds and saved_dp is not None:
         print("[FedFleet] continuing the privacy ledger of the earlier rounds")
@@ -151,6 +162,11 @@ def main(grid: Grid, context: Context) -> None:
         # (clipping at the sites before masking, noise and accounting at the aggregator).
         if compression != "none":
             print("[FedFleet] secagg=true cannot be combined with compression; not starting")
+            return
+        if dp is not None and dp["mode"] == "local":
+            # FedFleet's SecAgg+ path adds central noise after unmasking. Local DP needs no
+            # trusted aggregator, so the combination is not built.
+            print("[FedFleet] dp-mode = local is not available with secagg=true; not starting")
             return
         max_weight = float(cfg.get("secagg-max-weight", 60000.0))
         clipping_range = float(cfg.get("secagg-clipping-range", 8.0))
