@@ -1,4 +1,5 @@
-"""scripts/perimeter_check.py on the rules captured from the aggregator on 1 Dec 2026 (plus 9101, 2 Dec)."""
+"""scripts/perimeter_check.py on the rules captured from the aggregator on 1 Dec 2026 (plus 9101, 2 Dec;
+port 22 removed 8 Dec)."""
 import json
 import sys
 from pathlib import Path
@@ -14,7 +15,6 @@ LIVE = """-P INPUT ACCEPT
 -A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
 -A INPUT -p icmp -j ACCEPT
 -A INPUT -i lo -j ACCEPT
--A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
 -A INPUT -s 10.42.0.0/16 -p tcp -m tcp --dport 6443 -j ACCEPT
 -A INPUT -s 10.42.0.0/16 -p tcp -m tcp --dport 9101 -j ACCEPT
 -A INPUT -j REJECT --reject-with icmp-host-prohibited
@@ -23,6 +23,14 @@ LIVE = """-P INPUT ACCEPT
 
 def test_runtime_chains_left_out_and_file_matches_live():
     assert pc.static_input_rules(LIVE) == pc.static_input_rules(pc.ORACLE_FILE.read_text())
+
+
+def test_public_ssh_rule_coming_back_is_reported():
+    want = pc.static_input_rules(pc.ORACLE_FILE.read_text())
+    ssh = "-A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT"
+    assert not any("dport 22" in r for r in want)
+    d = pc.diff_lines(want, want[:4] + [ssh] + want[4:])
+    assert len(d) == 1 and "extra" in d[0] and "dport 22" in d[0]
 
 
 def test_missing_rule_reported():
