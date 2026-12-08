@@ -1,14 +1,14 @@
 # Network perimeters (task 7.9)
 
-FedFleet has four network perimeters. Three are kept as code in this repository; the fourth is
-recorded here in words because it lives in a console the owner cannot reach from the repo.
+FedFleet has four network perimeters, all kept as code in this repository (the fourth, the Oracle
+security list, through the read-only OpenTofu import).
 
 | Perimeter | Where it is kept | How it is checked |
 | --- | --- | --- |
 | Tailnet policy (who may reach which port inside the tailnet) | `deploy/tailscale/policy.hujson` | Tailscale runs the policy's `tests` on every save |
 | Oracle host firewall on `fedfleet-agg` (iptables INPUT) | `oracle-input.rules` | `scripts/perimeter_check.py`: live rules and `/etc/iptables/rules.v4` |
 | Azure NSG `fedfleet-site2-nsg` on `fedfleet-site2` | `azure-nsg.json` | `scripts/perimeter_check.py` |
-| Oracle VCN security list | Not in code (Hashim's tenancy) | By hand in the console |
+| Oracle VCN security list | `deploy/tofu/oracle/resources.tf` (imported 3 Dec 2026) | `tofu plan` on the Mac (read-only key) |
 
 The Kubernetes NetworkPolicy for the chart is in `deploy/helm/fedfleet/templates/networkpolicy.yaml`
 and is tested with the chart.
@@ -27,10 +27,10 @@ and extra rules; the exit code is 1 if anything differs. After an intended chang
 On the aggregator only the rules we own are compared. The jumps that k3s (`KUBE-*`) and
 tailscaled (`ts-input`) insert at run time are left out, because those programs manage them.
 
-## What the rules allow (as captured on 1 December 2026)
+## What the rules allow (captured on 1 December 2026; port 22 removed on 8 December)
 
 Oracle host firewall, in order: everything from the tailnet interface; replies to connections
-the VM opened; ICMP; loopback; new SSH connections on port 22 from any address; the k3s API
+the VM opened; ICMP; loopback; the k3s API
 (6443) from the pod network 10.42.0.0/16 only, added so that pods such as Chaos Mesh can reach
 the API server; the exporter (9101) from the pod network only, added on 2 December 2026 so that
 KEDA can read `/demand.json` (task 8.2; the exporter only serves metrics and that document); everything else is rejected.
@@ -49,10 +49,11 @@ traffic from the internet.
 
 ## Open points
 
-- Port 22 on the Oracle host firewall accepts SSH from any address. Whether it is reachable from
-  the internet depends on the VCN security list, which Oracle's default opens to 0.0.0.0/0 for
-  port 22. This has not been checked. Every login is done through Tailscale SSH, so the public
-  rule is not needed; removing it is left to a planned change with console access at hand,
-  because a mistake would lock the VM out.
-- The VCN security list is not captured here. To capture it, the tenancy owner can export the
-  ingress rules from Networking > Virtual cloud networks > the VCN > Security lists.
+- Public SSH is closed at both layers. The VCN security list's rule for TCP 22 from 0.0.0.0/0 was
+  removed on 7 Dec 2026, after the Run Command break-glass path was verified
+  (`deploy/oracle/break-glass/`, `deploy/tofu/oracle/README.md`), and the host firewall's rule for
+  new SSH connections on port 22 from any address was removed on 8 Dec 2026. Logins use Tailscale
+  SSH, which arrives on `tailscale0` and is admitted by the first rule; Run Command needs no
+  inbound port. sshd itself still runs (Run Command's break-glass can restart it).
+- The VCN security list is now kept in code after all: `deploy/tofu/oracle/` imports it, and
+  `tofu plan` reports any difference.
