@@ -17,7 +17,7 @@ from flwr.common import Code, FitRes, Status, ndarrays_to_parameters, parameters
 from flwr.common.secure_aggregation.secaggplus_constants import RECORD_KEY_CONFIGS, Key, Stage
 from flwr.compat.common import recorddict_compat as compat
 
-from fedfleet.compress import clip_update, compress, update_norm
+from fedfleet.compress import add_gaussian_noise, clip_update, compress, update_norm
 from fedfleet.data import site_loaders
 from fedfleet.model import build_model, exchanged_module
 from fedfleet.task import evaluate, pick_device, train
@@ -176,10 +176,20 @@ def train_fn(msg: Message, context: Context) -> Message:
     norm = update_norm(trained, msg.content["arrays"])
     clipped = False
     if bool(cfg.get("dp", False)):
-        # Central DP with client-side clipping: bound this site's influence before sending.
-        # The DP wrapper sends its clipping norm with every instruction; prefer that value.
-        clip = msg.content["config"].get("clipping_norm", cfg["dp-clip-norm"])
-        trained, clipped = clip_update(trained, msg.content["arrays"], float(clip))
+        if str(cfg.get("dp-mode", "central")) == "local":
+            # Local DP: clip, then add this site's own Gaussian noise (std = multiplier x clip
+            # norm) before anything leaves the site. The aggregator only sees the noised update
+            # and adds no noise of its own; epsilon is per site (fedfleet/comms.py).
+            clip = float(cfg["dp-clip-norm"])
+            trained, clipped = clip_update(trained, msg.content["arrays"], clip)
+            std = float(cfg.get("dp-noise-multiplier", 1.0)) * clip
+            if std > 0:
+                trained = add_gaussian_noise(trained, std)
+        else:
+            # Central DP with client-side clipping: bound this site's influence before sending.
+            # The DP wrapper sends its clipping norm with every instruction; prefer that value.
+            clip = msg.content["config"].get("clipping_norm", cfg["dp-clip-norm"])
+            trained, clipped = clip_update(trained, msg.content["arrays"], float(clip))
     arrays, meta, residual_present = _compress_reply(trained, msg.content["arrays"], cfg, context)
     private = bool(cfg.get("dp", False))
     metrics = {

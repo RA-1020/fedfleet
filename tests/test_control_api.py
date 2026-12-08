@@ -318,3 +318,30 @@ def test_chaos_secagg_drop_field():
     assert c.post("/runs", json={"name": "cd1", "chaos_secagg_drop": "2:3"}, headers=KEY).status_code == 422   # needs secagg
     for bad in ("2", "a:b", "2:3; rm -rf /", "2:3 dp=true"):
         assert c.post("/runs", json={"name": "cd2", "secagg": True, "chaos_secagg_drop": bad}, headers=KEY).status_code == 422
+
+
+def test_local_dp_mode():
+    cfg = api._run_config(api.RunRequest(name="ldp", dp=True, dp_mode="local"), "/tmp/m")
+    assert 'dp-mode="local"' in cfg
+    assert 'dp-mode="central"' in api._run_config(api.RunRequest(name="cdp", dp=True), "/tmp/m")
+    r = c.post("/runs", json={"name": "ldp-sa", "dp": True, "dp_mode": "local", "secagg": True}, headers=KEY)
+    assert r.status_code == 422 and "not available with secagg" in r.json()["detail"], r.text
+    assert c.post("/runs", json={"name": "ldp-x", "dp": True, "dp_mode": "both"}, headers=KEY).status_code == 422
+    # a local run resumed as central (or the other way) is refused: the ledgers count different things
+    d = HOME / "fedfleet-runs-local"
+    d.mkdir()
+    (d / "latest_checkpoint.pt").write_bytes(b"x")
+    dp = {"mode": "local", "noise_multiplier": 1.0, "clip_norm": 1.5, "sites": 3, "delta": 1e-5,
+          "epsilon": 16.51, "releases": 2, "max_epsilon": 25.0}
+    (d / "rounds.jsonl").write_text("".join(json.dumps({"round": r, "dp": dp}) + "\n" for r in (1, 2)))
+    body = {"name": "local", "rounds": 4, "resume": True, "dp": True, "dp_noise_multiplier": 1.0,
+            "dp_max_epsilon": 25}
+    r = c.post("/runs", json=body, headers=KEY)
+    assert r.status_code == 409 and "original dp_mode (local)" in r.json()["detail"], r.text
+    # The budget check uses the local event (z / 2, one site): epsilon per site at z 1 is
+    # 16.51 after 2 releases, 21.44 after 3 and 25.93 after 4, so with max_epsilon 25 the
+    # 3rd release fits and the 4th does not.
+    exceeds, _ = api._next_release_exceeds(dp, 25.0)
+    assert not exceeds
+    exceeds, _ = api._next_release_exceeds({**dp, "releases": 3}, 25.0)
+    assert exceeds

@@ -248,6 +248,8 @@ A checkpoint (`latest_checkpoint.pt`) is written after every round. Restart with
 | `data-path`, `backbone-path` | empty | Real data and pre-trained backbone |
 | `public-data-path` | empty | The aggregator's public test file (from `scripts/export_public_test.py`), so it never needs site data |
 | `metrics-dir` | `~/fedfleet-runs` | Metrics and checkpoints |
+| `dp`, `dp-mode` | `false`, `central` | Differential privacy with clipping at the sites. `central`: the aggregator adds noise of std z·C/n to the mean, epsilon for the federation. `local`: each site adds noise of std z·C to its own update before sending and the aggregator adds none; epsilon is per site, accounted as a Gaussian with multiplier z/2 (two clipped updates can be 2C apart). `local` is not available with `secagg` |
+| `dp-noise-multiplier`, `dp-clip-norm`, `dp-delta`, `dp-max-epsilon` | 1.0, 1.5, 1e-5, 0 | z, C, delta, and an optional epsilon budget (the run stops before a round would pass it) |
 
 ## Layout
 
