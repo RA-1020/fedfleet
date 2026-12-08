@@ -10,7 +10,7 @@
 # Usage: CONFIRM=yes deploy/k8s/join-agent.sh <server Tailscale IP>
 # Undo: sudo /usr/local/bin/k3s-agent-uninstall.sh
 set -euo pipefail
-K3S_VERSION="v1.37.2+k3s1"   # pinned (stable on 28 Nov); same as install-server.sh; re-check the channel on the day
+K3S_VERSION="v1.37.3+k3s1"   # pinned (stable on 8 Dec 2026); same as install-server.sh; re-check the channel on the day
 [ "$(hostname)" = "fedfleet-site2" ] || { echo "not fedfleet-site2, stopping"; exit 1; }
 [ "${CONFIRM:-}" = "yes" ] || { echo "set CONFIRM=yes after Rohaan's go"; exit 1; }
 # UPGRADE=yes: the agent is already joined; reinstall it in place at K3S_VERSION with the same
