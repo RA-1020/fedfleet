@@ -294,9 +294,35 @@ def _flwr_json(*args: str) -> dict:
     return json.loads(r.stdout)
 
 
+# Each flwr call starts a Python process (about 1 s of CPU on a small VM). The console polls
+# every few seconds, possibly from several tabs, and the aggregator also trains, so the run and
+# site lists are shared between requests for FLWR_CACHE_S. Anything that decides whether a run
+# may start or stop asks Flower afresh, and starting or stopping a run clears the cache.
+FLWR_CACHE_S = float(os.environ.get("FEDFLEET_FLWR_CACHE_S", "5"))
+_flwr_cache: dict[tuple, tuple[float, dict]] = {}
+_flwr_cache_lock = threading.Lock()
+
+
+def _flwr_cached(*args: str, fresh: bool = False) -> dict:
+    now = time.monotonic()
+    with _flwr_cache_lock:
+        hit = _flwr_cache.get(args)
+        if hit and not fresh and now - hit[0] < FLWR_CACHE_S:
+            return hit[1]
+    value = _flwr_json(*args)               # errors are raised, never cached
+    with _flwr_cache_lock:
+        _flwr_cache[args] = (time.monotonic(), value)
+    return value
+
+
+def _flwr_invalidate() -> None:
+    with _flwr_cache_lock:
+        _flwr_cache.clear()
+
+
 def _online_sites() -> int:
     """Sites the aggregator lists as online (current heartbeat)."""
-    nodes = _flwr_json("supernode", "ls").get("nodes", [])
+    nodes = _flwr_cached("supernode", "ls").get("nodes", [])
     return sum(1 for n in nodes if n.get("status") == "online")
 
 
@@ -389,17 +415,23 @@ def _run_config(req: RunRequest, metrics_dir: str) -> str:
 
 
 def _other_active_run(folder: Path) -> str | None:
-    """Name of a run started here, other than in `folder`, that Flower lists as in progress."""
-    for marker in sorted(HOME.glob("fedfleet-runs-*/active_run.json")):
-        if marker.parent == folder:
-            continue
+    """A run in progress other than the one in `folder`, from one fresh `flwr ls`: its run folder
+    if it was started here, else "run <id>" (started from the flwr CLI, say)."""
+    active = {rid for rid, st in _flwr_runs(fresh=True).items()
+              if str(st.get("status") or "").split(":")[0] in ACTIVE}
+    if not active:
+        return None
+    names, own = {}, None
+    for marker in HOME.glob("fedfleet-runs-*/active_run.json"):
         try:
-            rid = json.loads(marker.read_text()).get("run_id")
+            rid = str(json.loads(marker.read_text()).get("run_id") or "")
         except (OSError, json.JSONDecodeError):
             continue
-        if rid and _run_active(str(rid)):
-            return marker.parent.name
-    return None
+        names[rid] = marker.parent.name
+        if marker.parent == folder:
+            own = rid
+    others = sorted(active - {own})
+    return (names.get(others[0]) or f"run {others[0]}") if others else None
 
 
 def _load_spec(h: str) -> dict | None:
@@ -561,6 +593,7 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     if r.returncode != 0 or not m:
         tail = "\n".join(text.strip().splitlines()[-5:])
         raise HTTPException(502, f"flwr run failed (exit {r.returncode}): {tail}")
+    _flwr_invalidate()
     # Remember which run uses this folder, so a resume cannot start while it is still going.
     metrics_dir.mkdir(parents=True, exist_ok=True)
     # The request is kept too, so the watchdog can resume exactly this run after a crash.
@@ -576,17 +609,17 @@ def _start_run(req: RunRequest, request: Request) -> dict:
 
 # ---------------------------------------------------------------- v2: console endpoints
 
-def _flwr_runs() -> dict[str, dict]:
+def _flwr_runs(fresh: bool = False) -> dict[str, dict]:
     """Every run Flower knows: run id -> {status, details, elapsed}."""
     out = {}
-    for r in _flwr_json("ls").get("runs", []):
+    for r in _flwr_cached("ls", fresh=fresh).get("runs", []):
         out[str(r.get("run-id"))] = {"status": r.get("status"), "details": r.get("status-details"),
                                      "elapsed": r.get("elapsed")}
     return out
 
 
 def _flwr_nodes() -> list[dict]:
-    return _flwr_json("supernode", "ls").get("nodes", [])
+    return _flwr_cached("supernode", "ls").get("nodes", [])
 
 
 def _queued() -> dict[str, dict]:
@@ -756,6 +789,7 @@ def stop_run(name: str, request: Request) -> dict:
     if r.returncode != 0:
         tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-3:])
         raise HTTPException(502, f"flwr stop failed (exit {r.returncode}): {tail}")
+    _flwr_invalidate()
     request.state.audit["run_id"] = rid
     return {"run": f"fedfleet-runs-{name}", "run_id": rid, "stopped": True,
             "note": "the checkpoint of the last finished round stays; resume continues from it"}
