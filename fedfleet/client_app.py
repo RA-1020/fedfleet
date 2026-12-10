@@ -18,7 +18,7 @@ from flwr.common.secure_aggregation.secaggplus_constants import RECORD_KEY_CONFI
 from flwr.compat.common import recorddict_compat as compat
 
 from fedfleet.compress import add_gaussian_noise, clip_update, compress, update_norm
-from fedfleet.site_policy import admit
+from fedfleet.site_policy import SitePolicyError, admit
 from fedfleet.tasks import task_of
 from fedfleet.task import evaluate, pick_device, train
 
@@ -26,6 +26,12 @@ app = ClientApp()
 # Per-site metrics that describe the site's data or update; not sent under DP or SecAgg+.
 PRIVATE_METRICS = ("train_loss", "update_norm", "num-examples")
 torch.set_num_threads(2)
+
+
+def _site_number(context: Context) -> int:
+    """This site's partition number from its node config, or -1 for a site without one (a site
+    that joined with its own data, fedfleet/site_cli.py, rather than a slice of a shared set)."""
+    return int(context.node_config.get("partition-id", -1))
 
 
 def _setup(msg: Message, context: Context):
@@ -45,8 +51,11 @@ def _build(context: Context):
     head_only = bool(cfg["head-only"]) and task.SUPPORTS_HEAD_ONLY
     model = task.build_model(cfg)
     part = task.exchanged(model, head_only)
+    if task.NAME != "model-spec" and "partition-id" not in context.node_config:
+        raise SitePolicyError(f"task {task.NAME} trains on a slice of a shared dataset and this site has "
+                              "no partition-id: it trains described models on its own data only")
     trainloader, testloader = task.site_loaders(
-        int(context.node_config["partition-id"]), int(context.node_config["num-partitions"]), cfg)
+        _site_number(context), int(context.node_config.get("num-partitions", 1)), cfg)
     return cfg, head_only, model, part, trainloader, testloader
 
 
@@ -66,7 +75,9 @@ def _reseed(cfg, msg: Message, context: Context, server_round: int | None = None
     seed = int(cfg.get("seed", -1))
     if seed < 0:
         return
-    site = int(context.node_config["partition-id"])
+    site = _site_number(context)
+    if site < 0:                            # a joined site: its node id tells sites apart
+        site = int(getattr(context, "node_id", 0) or 0) % 1_000_003
     if server_round is None:
         server_round = int(msg.content["config"]["server-round"])
     torch.manual_seed(seed * 1_000_003 + site * 1_009 + server_round)
@@ -114,7 +125,7 @@ def _secagg_train(msg: Message, context: Context) -> Message:
     metrics = {
         "train_seconds": time.perf_counter() - t0,
         "setup_seconds": setup_seconds,
-        "site": int(context.node_config["partition-id"]),
+        "site": _site_number(context),
         "clipped": int(clipped),
     }
     # The weight SecAgg+ applies inside the masked vector: the sample count, or 1 for every site
@@ -202,7 +213,7 @@ def train_fn(msg: Message, context: Context) -> Message:
         "bytes_up": arrays.count_bytes(),
         # Which site this is, so the aggregator can log per-site timing. It is the site's
         # partition number from its own node config, not anything about its data.
-        "site": int(context.node_config["partition-id"]),
+        "site": _site_number(context),
         "num-examples": len(trainloader.dataset),
         # 1 if this site carried an error-feedback residual into this round (shows that the
         # site's state survived between rounds); 0 otherwise.

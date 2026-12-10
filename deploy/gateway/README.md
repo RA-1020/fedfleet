@@ -4,7 +4,8 @@ A Cloudflare Worker in front of the control API (`deploy/control_api`). It passe
 routes: `GET /healthz`, `GET /status`, `GET /runs`, `GET /runs/<name>`, `POST /runs`, and for
 the console `POST /runs/<name>/stop`, `GET /tasks`, `GET /sites`, `GET /overview`,
 `GET /estimate` (the only route whose query string is passed on, and only letters, digits and
-`_=&.-`) and `POST /operations/site2`. For each request it:
+`_=&.-`), `POST /operations/site2`, the model description routes (`/specs`, 12,000-byte bodies)
+and the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`). For each request it:
 
 1. checks `Authorization: Bearer <API_TOKEN>` (a Worker secret);
 2. applies a rate limit per caller IP: 10 writes (POST) a minute, and separately 120 reads

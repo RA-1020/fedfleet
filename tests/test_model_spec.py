@@ -157,3 +157,45 @@ def test_model_spec_task_trains_on_site_data(tmp_path):
     train(model, tr, 5, 0.01, False, torch.device("cpu"), params=t.trainable(model, False))
     assert evaluate(model, te, torch.device("cpu"))[1] > 0.8
     assert t.public_test_set(cfg) is None and t.num_classes(cfg) == 2
+
+
+@pytest.mark.parametrize("floor, cfg, ok, word", [
+    ({"require_dp": True}, {}, False, "only takes part with differential privacy"),
+    ({"require_dp": True}, {"dp": True, "dp-noise-multiplier": 0.0}, False, "differential privacy"),
+    ({"require_dp": True}, {"dp": True, "dp-noise-multiplier": 0.2}, True, ""),
+    ({"min_noise_multiplier": 1.0}, {"dp": True, "dp-noise-multiplier": 0.5}, False, "at least 1"),
+    ({"min_noise_multiplier": 1.0}, {"dp": True, "dp-noise-multiplier": 1.0}, True, ""),
+    ({"dp_mode": "local"}, {"dp": True, "dp-noise-multiplier": 1.0, "dp-mode": "central"}, False, "local DP"),
+    ({"dp_mode": "local"}, {"dp": True, "dp-noise-multiplier": 1.0, "dp-mode": "local"}, True, ""),
+    ({"max_epsilon": 10}, {"dp": True, "dp-noise-multiplier": 1.0}, False, "sets no epsilon limit"),
+    ({"max_epsilon": 10}, {"dp": True, "dp-noise-multiplier": 1.0, "dp-max-epsilon": 20.0}, False, "allows 20"),
+    ({"max_epsilon": 10}, {"dp": True, "dp-noise-multiplier": 1.0, "dp-max-epsilon": 8.0}, True, ""),
+    ({"require_secagg": True}, {}, False, "secure aggregation"),
+    ({"require_secagg": True}, {"secagg": True}, True, ""),
+])
+def test_privacy_floor(tmp_path, floor, cfg, ok, word):
+    pol = tmp_path / "p.json"
+    site_policy.save(pol, {"site": "s9", "datasets": {}, "approved_specs": {}, "privacy": floor})
+    node = {"policy-path": str(pol)}
+    if ok:
+        assert site_policy.admit("cifar10-cnn", cfg, node) == {}
+    else:
+        with pytest.raises(site_policy.SitePolicyError, match=word):
+            site_policy.admit("cifar10-cnn", cfg, node)
+
+
+def test_privacy_floor_validation_and_cli(tmp_path, capsys):
+    for bad, word in (({"x": 1}, "unknown"), ({"dp_mode": "lots"}, "dp_mode"),
+                      ({"min_noise_multiplier": -1}, "above 0"), ({"max_epsilon": True}, "above 0"),
+                      ({"dp_mode": "local", "require_secagg": True}, "no run could meet")):
+        with pytest.raises(site_policy.SitePolicyError, match=word):
+            site_policy.validate_floor(bad)
+    pol = str(tmp_path / "p.json")
+    assert site_cli.main(["--policy", pol, "init", "--name", "s"]) == 0
+    assert site_cli.main(["--policy", pol, "privacy"]) == 1
+    assert site_cli.main(["--policy", pol, "privacy", "--dp-mode", "local", "--require-secagg"]) == 1
+    assert site_cli.main(["--policy", pol, "privacy", "--min-noise", "1.0", "--dp-mode", "local"]) == 0
+    assert site_policy.load(tmp_path / "p.json")["privacy"] == {"min_noise_multiplier": 1.0, "dp_mode": "local"}
+    assert site_cli.main(["--policy", pol, "show"]) == 0 and "privacy floor" in capsys.readouterr().out
+    assert site_cli.main(["--policy", pol, "privacy", "--clear"]) == 0
+    assert "privacy" not in site_policy.load(tmp_path / "p.json")

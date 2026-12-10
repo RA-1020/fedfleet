@@ -65,6 +65,13 @@ assert.equal((await req("/specs", { method: "POST", headers: auth, body: "x".rep
 assert.equal((await req("/runs", { method: "POST", headers: auth, body: "x".repeat(5000) })).status, 413, "other routes keep 2000");
 assert.equal((await req(`/specs/${H}/delete`, { method: "POST", headers: auth })).status, 404);
 assert.equal((await req("/specs/ABC", { headers: auth })).status, 404);
+// joins
+for (const [m, p] of [["GET", "/joins"], ["POST", "/joins"], ["POST", "/joins/aaaaaaaaaaaaaaaa/approve"],
+                      ["POST", "/joins/aaaaaaaaaaaaaaaa/reject"], ["POST", "/sites/hospital-a/remove"]])
+  assert.equal((await req(p, { method: m, headers: auth, body: m === "POST" ? "{}" : undefined })).status, 202, `${m} ${p}`);
+assert.equal((await req("/joins/xyz/approve", { method: "POST", headers: auth })).status, 404);
+assert.equal((await req("/sites/hospital-a/remove", { headers: auth })).status, 404, "remove is POST only");
+assert.equal((await req("/sites/../remove", { method: "POST", headers: auth })).status, 404);
 // reads and writes have separate limits
 let readCalls = 0;
 env.READ_LIMITER = { limit: async () => { readCalls++; return { success: false }; } };

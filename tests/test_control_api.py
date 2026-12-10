@@ -12,6 +12,7 @@ os.environ["HOME"] = str(HOME)
 os.environ["FEDFLEET_DIR"] = str(ROOT)
 os.environ["FEDFLEET_ORIGIN_KEY"] = "test-origin-key"
 os.environ["FEDFLEET_AUDIT"] = str(HOME / "audit.jsonl")
+os.environ["FEDFLEET_FLWR_CACHE_S"] = "0"     # every test sees its own fake flwr answers
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "deploy" / "control_api"))
 from test_cost import ROWS  # noqa: E402
@@ -28,6 +29,7 @@ c = TestClient(api.app)
 # No aggregator in tests: three sites online and no run in progress, unless a test says otherwise.
 api._online_sites = lambda: 3
 api._run_active = lambda run_id: False
+api._flwr_json = lambda *args: {"runs": [], "nodes": []}       # no run in progress
 KEY = {"X-FedFleet-Origin-Key": "test-origin-key"}
 
 
@@ -546,7 +548,16 @@ def test_one_run_at_a_time_and_queue_if_busy():
     busy = HOME / "fedfleet-runs-busy-one"
     busy.mkdir()
     (busy / "active_run.json").write_text(json.dumps({"run_id": "66"}))
-    api._run_active = lambda rid: rid == "66"
+    (HOME / "fedfleet-runs-old-one").mkdir()                 # an old marker: Flower says it finished
+    (HOME / "fedfleet-runs-old-one" / "active_run.json").write_text(json.dumps({"run_id": "65"}))
+    calls = []
+    orig = api._flwr_json
+
+    def fake(*args):
+        calls.append(args)
+        return {"runs": [{"run-id": "65", "status": "finished:completed"},
+                         {"run-id": "66", "status": "running"}]}
+    api._flwr_json = fake
     try:
         r = c.post("/runs", json={"name": "second"}, headers=KEY)
         assert r.status_code == 409 and "fedfleet-runs-busy-one is in progress" in r.json()["detail"]
@@ -555,6 +566,34 @@ def test_one_run_at_a_time_and_queue_if_busy():
         q = json.loads((api.ELASTIC_DIR / "queue" / "second.json").read_text())
         assert q["request"]["queue_if_busy"] is False and q["request"]["wait_for_sites"] is False
         (api.ELASTIC_DIR / "queue" / "second.json").unlink()
+        assert all(a == ("ls",) for a in calls) and len(calls) == 2    # one flwr ls per request
+        api._flwr_json = lambda *args: {"runs": [{"run-id": "424242", "status": "running"}]}
+        r = c.post("/runs", json={"name": "third"}, headers=KEY)        # a run started from the CLI
+        assert r.status_code == 409 and "run 424242 is in progress" in r.json()["detail"]
     finally:
-        api._run_active = lambda run_id: False
+        api._flwr_json = orig
         (busy / "active_run.json").unlink()
+        (HOME / "fedfleet-runs-old-one" / "active_run.json").unlink()
+
+
+def test_flwr_answers_are_shared_briefly_and_cleared_on_start():
+    calls = []
+    orig, ttl = api._flwr_json, api.FLWR_CACHE_S
+
+    def fake(*args):
+        calls.append(args)
+        return {"runs": [], "nodes": [{"status": "online"}]}
+    api._flwr_json, api.FLWR_CACHE_S = fake, 60.0
+    api._flwr_invalidate()
+    try:
+        for _ in range(5):
+            c.get("/overview", headers=KEY)
+        assert calls.count(("ls",)) == 1 and calls.count(("supernode", "ls")) == 1
+        api._flwr_runs(fresh=True)                       # decisions always ask afresh
+        assert calls.count(("ls",)) == 2
+        api._flwr_invalidate()
+        c.get("/sites", headers=KEY)
+        assert calls.count(("supernode", "ls")) == 2
+    finally:
+        api._flwr_json, api.FLWR_CACHE_S = orig, ttl
+        api._flwr_invalidate()

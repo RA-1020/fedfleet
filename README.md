@@ -214,6 +214,16 @@ No code is uploaded. A model is a **description**: JSON listing standard layers 
    that name, refuses before opening any data; the aggregator logs the reason for that site
    and round and aggregates the sites that agreed.
 
+**A site's privacy floor.** A site can also refuse any run, of any task, that is less private
+than it accepts, as NVIDIA FLARE's per-site privacy policies do:
+```bash
+python -m fedfleet.site_cli privacy --min-noise 1.0 --dp-mode local --max-epsilon 10
+```
+`--dp-mode local` means the noise must be added on the site, so the site need not trust the
+aggregator; `--max-epsilon` means the run must stop before epsilon passes it; `--require-secagg`
+means the aggregator may only see masked updates. CI runs a model-spec federation in which one
+site has not approved the description and must refuse with its reason logged.
+
 Accuracy is measured on `~/fedfleet-data/<dataset>-test.npz` on the aggregator if the operator
 put one there, otherwise on the sites' own 20% test splits (weighted). DP and SecAgg+ switch
 site evaluation off, so with them the aggregator test file is required.
@@ -226,6 +236,34 @@ refused.
 
 FedFleet runs **one federation at a time** (two runs on the same sites slow each other and make
 every timing and cost wrong); a second request is refused, or queued with `queue_if_busy`.
+
+## 6c. A new site joins (another organisation, its own data)
+
+On the new site (Python 3.11+, FedFleet installed at the commit the kit names, Tailscale):
+```bash
+python -m fedfleet.site_cli init --name hospital-a        # makes this site's key pair; prints the public key
+```
+The site owner pastes the public key into the console's join form (`POST /joins`, with the
+site's data residency). The operator approves (`POST /joins/<id>/approve`); the control API
+registers the key with Flower and returns a startup kit, once. Then, on the site:
+```bash
+python -m fedfleet.site_cli setup --kit kit.json           # checks the kit is for this key
+sudo tailscale up --auth-key=... --advertise-tags=tag:guest-site,tag:residency-apac --hostname=fedfleet-hospital-a
+~/.fedfleet-site/run-site.sh                               # the site, with its own key and policy
+python -m fedfleet.site_cli add-dataset ...; ... approve ... # its data and the models it accepts
+```
+What a joined site can reach: the aggregator's site port only (`tag:guest-site` opens nothing;
+its residency tag opens port 9092 on aggregators in its region; the tailnet policy's tests say
+so). A joined site trains only described models on its own datasets (no `partition-id`); the
+operator removes it with `POST /sites/<name>/remove`.
+
+**What a site still has to trust.** Flower sends the app's code from the aggregator to the
+sites with every run, so a site runs the FedFleet code the operator deployed, and its policy
+is enforced by that code. The policy protects a site from model authors it does not trust,
+not from a malicious operator. Closing that gap would need the site to check the app's hash
+outside Flower's ClientApp (for example in its own `--isolation process` runner) before
+running it; this is not built. Flower's own app signing (`--trusted-entities`) only verifies
+apps from Flower Hub.
 
 ## 7. TLS and site authentication
 

@@ -28,6 +28,14 @@ neither the tunnel nor anyone on the VM's network can call this API without that
                              site owner downloads to review and approve on the site)
     POST /specs/{hash}/approve|reject   the operator's decision; only approved descriptions can
                              be used in a run, and each site still approves them itself
+    POST /joins              a site asks to join: its name, its public key (made on the site; the
+                             private key never leaves it) and its data residency (apac or eu)
+    GET  /joins              join requests and their status
+    POST /joins/{id}/approve register the site's key with Flower and return its startup kit
+                             (CA certificate, aggregator address, a one-time Tailscale key with
+                             tag:guest-site): shown once, never stored
+    POST /joins/{id}/reject
+    POST /sites/{name}/remove  unregister a joined site's key; it can no longer connect
     POST /operations/site2   ask the elasticity controller to start or deallocate the Azure site
                              ({"action": "start"|"stop", "confirm": "site2"}); the daily VM budget
                              and "never during a run" rules are the controller's, and apply
@@ -80,6 +88,9 @@ app = FastAPI(title="FedFleet control API", version="0.2.0",
 AUDIT = Path(os.environ.get("FEDFLEET_AUDIT", str(HOME / "fedfleet-audit" / "audit.jsonl"))).expanduser()
 ELASTIC_DIR = Path(os.environ.get("FEDFLEET_ELASTIC_DIR", str(HOME / "fedfleet-elastic"))).expanduser()
 SPECS_DIR = Path(os.environ.get("FEDFLEET_SPECS", str(HOME / "fedfleet-specs"))).expanduser()
+SITES_DIR = Path(os.environ.get("FEDFLEET_SITES", str(HOME / "fedfleet-sites"))).expanduser()
+# How a joined site reaches the aggregator: its Tailscale name (in the TLS certificate) and port.
+SITE_SUPERLINK = os.environ.get("FEDFLEET_SITE_SUPERLINK", "fedfleet-agg:9092")
 HASH = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -294,9 +305,35 @@ def _flwr_json(*args: str) -> dict:
     return json.loads(r.stdout)
 
 
+# Each flwr call starts a Python process (about 1 s of CPU on a small VM). The console polls
+# every few seconds, possibly from several tabs, and the aggregator also trains, so the run and
+# site lists are shared between requests for FLWR_CACHE_S. Anything that decides whether a run
+# may start or stop asks Flower afresh, and starting or stopping a run clears the cache.
+FLWR_CACHE_S = float(os.environ.get("FEDFLEET_FLWR_CACHE_S", "5"))
+_flwr_cache: dict[tuple, tuple[float, dict]] = {}
+_flwr_cache_lock = threading.Lock()
+
+
+def _flwr_cached(*args: str, fresh: bool = False) -> dict:
+    now = time.monotonic()
+    with _flwr_cache_lock:
+        hit = _flwr_cache.get(args)
+        if hit and not fresh and now - hit[0] < FLWR_CACHE_S:
+            return hit[1]
+    value = _flwr_json(*args)               # errors are raised, never cached
+    with _flwr_cache_lock:
+        _flwr_cache[args] = (time.monotonic(), value)
+    return value
+
+
+def _flwr_invalidate() -> None:
+    with _flwr_cache_lock:
+        _flwr_cache.clear()
+
+
 def _online_sites() -> int:
     """Sites the aggregator lists as online (current heartbeat)."""
-    nodes = _flwr_json("supernode", "ls").get("nodes", [])
+    nodes = _flwr_cached("supernode", "ls").get("nodes", [])
     return sum(1 for n in nodes if n.get("status") == "online")
 
 
@@ -389,17 +426,23 @@ def _run_config(req: RunRequest, metrics_dir: str) -> str:
 
 
 def _other_active_run(folder: Path) -> str | None:
-    """Name of a run started here, other than in `folder`, that Flower lists as in progress."""
-    for marker in sorted(HOME.glob("fedfleet-runs-*/active_run.json")):
-        if marker.parent == folder:
-            continue
+    """A run in progress other than the one in `folder`, from one fresh `flwr ls`: its run folder
+    if it was started here, else "run <id>" (started from the flwr CLI, say)."""
+    active = {rid for rid, st in _flwr_runs(fresh=True).items()
+              if str(st.get("status") or "").split(":")[0] in ACTIVE}
+    if not active:
+        return None
+    names, own = {}, None
+    for marker in HOME.glob("fedfleet-runs-*/active_run.json"):
         try:
-            rid = json.loads(marker.read_text()).get("run_id")
+            rid = str(json.loads(marker.read_text()).get("run_id") or "")
         except (OSError, json.JSONDecodeError):
             continue
-        if rid and _run_active(str(rid)):
-            return marker.parent.name
-    return None
+        names[rid] = marker.parent.name
+        if marker.parent == folder:
+            own = rid
+    others = sorted(active - {own})
+    return (names.get(others[0]) or f"run {others[0]}") if others else None
 
 
 def _load_spec(h: str) -> dict | None:
@@ -561,6 +604,7 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     if r.returncode != 0 or not m:
         tail = "\n".join(text.strip().splitlines()[-5:])
         raise HTTPException(502, f"flwr run failed (exit {r.returncode}): {tail}")
+    _flwr_invalidate()
     # Remember which run uses this folder, so a resume cannot start while it is still going.
     metrics_dir.mkdir(parents=True, exist_ok=True)
     # The request is kept too, so the watchdog can resume exactly this run after a crash.
@@ -576,17 +620,17 @@ def _start_run(req: RunRequest, request: Request) -> dict:
 
 # ---------------------------------------------------------------- v2: console endpoints
 
-def _flwr_runs() -> dict[str, dict]:
+def _flwr_runs(fresh: bool = False) -> dict[str, dict]:
     """Every run Flower knows: run id -> {status, details, elapsed}."""
     out = {}
-    for r in _flwr_json("ls").get("runs", []):
+    for r in _flwr_cached("ls", fresh=fresh).get("runs", []):
         out[str(r.get("run-id"))] = {"status": r.get("status"), "details": r.get("status-details"),
                                      "elapsed": r.get("elapsed")}
     return out
 
 
 def _flwr_nodes() -> list[dict]:
-    return _flwr_json("supernode", "ls").get("nodes", [])
+    return _flwr_cached("supernode", "ls").get("nodes", [])
 
 
 def _queued() -> dict[str, dict]:
@@ -686,7 +730,15 @@ def sites() -> dict:
     except Exception:
         raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
     keep = ("node-id", "status", "created-at", "online-at", "online-elapsed", "offline-at")
-    listed = [{k.replace("-", "_"): n.get(k) for k in keep} for n in nodes]
+    names = {str(e.get("node_id")): e for e in _registry().values()}
+    listed = []
+    for n in nodes:
+        row = {k.replace("-", "_"): n.get(k) for k in keep}
+        joined = names.get(str(n.get("node-id")))
+        row.update(name=joined["site"] if joined else None, joined=bool(joined),
+                   residency=joined.get("residency") if joined else None,
+                   removed=bool(joined and joined.get("removed")))
+        listed.append(row)
     st = _elastic_state() or {}
     return {"sites": listed, "online": sum(1 for n in listed if n["status"] == "online"),
             "azure_site": {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person",
@@ -756,6 +808,7 @@ def stop_run(name: str, request: Request) -> dict:
     if r.returncode != 0:
         tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-3:])
         raise HTTPException(502, f"flwr stop failed (exit {r.returncode}): {tail}")
+    _flwr_invalidate()
     request.state.audit["run_id"] = rid
     return {"run": f"fedfleet-runs-{name}", "run_id": rid, "stopped": True,
             "note": "the checkpoint of the last finished round stays; resume continues from it"}
@@ -912,3 +965,197 @@ def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request
     tmp.write_text(json.dumps(stored) + "\n")
     tmp.replace(SPECS_DIR / f"{h}.json")
     return _spec_public(stored)
+
+
+# ---------------------------------------------------------------- sites joining (C2)
+
+SITE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}$")
+
+
+def _registry() -> dict[str, dict]:
+    try:
+        return json.loads((SITES_DIR / "registry.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1) + "\n")
+    tmp.replace(path)
+
+
+def _join(jid: str) -> dict | None:
+    if not re.match(r"^[0-9a-f]{16}$", jid or ""):
+        return None
+    try:
+        return json.loads((SITES_DIR / "joins" / f"{jid}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _check_site_key(text: str) -> str:
+    """A site's public key, as flwr supernode register takes it: OpenSSH, NIST P-384.
+    Returns its SHA-256 fingerprint."""
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import ec
+    line = text.strip()
+    if len(line) > 1000 or "\n" in line:
+        raise HTTPException(422, "public_key: one line, as printed by site_cli init")
+    try:
+        key = ser.load_ssh_public_key(" ".join(line.split()[:2]).encode())
+    except (ValueError, TypeError):
+        raise HTTPException(422, "public_key is not an OpenSSH public key")
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp384r1":
+        raise HTTPException(422, "public_key must be an ECDSA P-384 key (made by site_cli init)")
+    blob = base64.b64decode(line.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+class JoinRequest(BaseModel):
+    site: str = Field(description="the site's name: 2-31 lower-case letters, digits or hyphens")
+    public_key: str = Field(description="the site's public key, as printed by python -m fedfleet.site_cli init")
+    residency: Literal["apac", "eu"] = Field(description="where the site's data must stay: it may only "
+                                                         "reach aggregators in that region")
+    contact: str = Field("", max_length=80, description="who runs the site (shown to the operator)")
+
+
+@app.post("/joins", status_code=201, dependencies=[Depends(require_key)])
+def request_join(req: JoinRequest, request: Request) -> dict:
+    request.state.audit = {"action": "join-request", "site": req.site}
+    if not SITE_NAME.match(req.site):
+        raise HTTPException(422, "site: 2-31 lower-case letters, digits or hyphens")
+    fingerprint = _check_site_key(req.public_key)
+    live = {e["site"] for e in _registry().values() if not e.get("removed")}
+    pending = [j for j in (_join(f.stem) for f in (SITES_DIR / "joins").glob("*.json")) if j]
+    if req.site in live or any(j["site"] == req.site and j["status"] == "pending" for j in pending):
+        raise HTTPException(409, f"a site named {req.site} has already joined or asked to")
+    if any(j["fingerprint"] == fingerprint and j["status"] in ("pending", "approved") for j in pending):
+        raise HTTPException(409, "this public key is already in use; each site makes its own")
+    jid = os.urandom(8).hex()
+    entry = {"id": jid, "site": req.site, "public_key": " ".join(req.public_key.split()[:2]),
+             "fingerprint": fingerprint, "residency": req.residency, "contact": req.contact,
+             "status": "pending", "requested_at": round(time.time(), 3),
+             "requested_by": request.headers.get("x-fedfleet-token-id")}
+    _write_json(SITES_DIR / "joins" / f"{jid}.json", entry)
+    return {k: entry[k] for k in ("id", "site", "fingerprint", "residency", "status")}
+
+
+@app.get("/joins", dependencies=[Depends(require_key)])
+def list_joins() -> dict:
+    out = [j for j in (_join(f.stem) for f in (SITES_DIR / "joins").glob("*.json")) if j]
+    out.sort(key=lambda j: j.get("requested_at") or 0, reverse=True)
+    keep = ("id", "site", "fingerprint", "residency", "contact", "status", "requested_at",
+            "decided_at", "node_id", "tailscale")
+    return {"joins": [{k: j.get(k) for k in keep} for j in out]}
+
+
+def _register_site_key(site: str, public_key: str) -> str:
+    """flwr supernode register: the aggregator will accept connections signed with this key."""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".pub", delete=False) as f:
+        f.write(f"{public_key} {site}\n")
+        pub = f.name
+    try:
+        cmd = [str(DIR / ".venv" / "bin" / "flwr"), "supernode", "register", pub, CONNECTION,
+               "--name", site, "--format", "json"]
+        r = subprocess.run(cmd, cwd=HOME, capture_output=True, text=True, timeout=30)
+    finally:
+        os.unlink(pub)
+    try:
+        node_id = str(json.loads(r.stdout).get("node-id") or "")
+    except json.JSONDecodeError:
+        node_id = ""
+    if r.returncode != 0 or not node_id:
+        tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-3:])
+        raise HTTPException(502, f"flwr supernode register failed: {tail}")
+    return node_id
+
+
+def _mint_tailscale_key(site: str, residency: str) -> dict | None:
+    import tailscale_keys
+    cred = tailscale_keys.credential()
+    if cred is None:
+        return None
+    try:
+        return tailscale_keys.mint_site_key(cred, site, residency)
+    except tailscale_keys.TailscaleError as e:
+        raise HTTPException(502, f"could not make the site's Tailscale key: {e}")
+
+
+def _deployed_commit() -> str | None:
+    try:
+        c = (DIR / "DEPLOYED_COMMIT").read_text().strip()
+        return c if re.match(r"^[0-9a-f]{40}$", c) else None
+    except OSError:
+        return None
+
+
+@app.post("/joins/{jid}/{decision}", dependencies=[Depends(require_key)])
+def decide_join(jid: str, decision: Literal["approve", "reject"], request: Request) -> dict:
+    request.state.audit = {"action": f"join-{decision}", "join": jid}
+    j = _join(jid)
+    if j is None:
+        raise HTTPException(404, "no such join request")
+    if j["status"] != "pending":
+        raise HTTPException(409, f"this request is already {j['status']}")
+    request.state.audit["site"] = j["site"]
+    if decision == "reject":
+        j.update(status="rejected", decided_at=round(time.time(), 3))
+        _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
+        return {"id": jid, "site": j["site"], "status": "rejected"}
+    try:
+        ca = (DIR / "certificates" / "ca.pem").read_text()
+    except OSError:
+        raise HTTPException(503, "the aggregator's CA certificate (certificates/ca.pem) is missing")
+    # Mint the Tailscale key first: if that fails, nothing has been registered yet.
+    ts = _mint_tailscale_key(j["site"], j["residency"])
+    node_id = _register_site_key(j["site"], j["public_key"])
+    _flwr_invalidate()
+    now = round(time.time(), 3)
+    j.update(status="approved", decided_at=now, node_id=node_id, tailscale=bool(ts))
+    _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
+    reg = _registry()
+    reg[j["site"]] = {"site": j["site"], "node_id": node_id, "fingerprint": j["fingerprint"],
+                      "residency": j["residency"], "joined_at": now, "join": jid}
+    _write_json(SITES_DIR / "registry.json", reg)
+    commit = _deployed_commit()
+    kit = {
+        "format": "fedfleet-startup-kit/1", "site": j["site"], "node_id": node_id,
+        "superlink": SITE_SUPERLINK, "ca_pem": ca, "fingerprint": j["fingerprint"],
+        "residency": j["residency"], "issued_at": now,
+        "tailscale": None if ts is None else {"auth_key": ts["auth_key"], "tags": ts["tags"],
+                                              "hostname": f"fedfleet-{j['site']}",
+                                              "valid_until": now + ts["expires_s"]},
+        "fedfleet": {"repo": "https://github.com/RA-1020/fedfleet", "commit": commit,
+                     "install": ("pip install 'git+https://github.com/RA-1020/fedfleet@" + commit + "'")
+                     if commit else None},
+    }
+    note = ("Download this kit now: it is shown once and holds a one-time Tailscale key. On the site: "
+            "python -m fedfleet.site_cli setup --kit kit.json")
+    if ts is None:
+        note += (". No Tailscale OAuth client is configured on the aggregator, so give this site "
+                 "Tailscale access with tag:guest-site by hand")
+    return {"id": jid, "site": j["site"], "status": "approved", "node_id": node_id, "kit": kit, "note": note}
+
+
+@app.post("/sites/{name}/remove", dependencies=[Depends(require_key)])
+def remove_site(name: str, request: Request) -> dict:
+    request.state.audit = {"action": "site-remove", "site": name}
+    reg = _registry()
+    entry = reg.get(name)
+    if not SITE_NAME.match(name) or entry is None or entry.get("removed"):
+        raise HTTPException(404, "no joined site with that name")
+    cmd = [str(DIR / ".venv" / "bin" / "flwr"), "supernode", "unregister", str(entry["node_id"]), CONNECTION]
+    r = subprocess.run(cmd, cwd=HOME, capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-3:])
+        raise HTTPException(502, f"flwr supernode unregister failed: {tail}")
+    entry.update(removed=True, removed_at=round(time.time(), 3))
+    _write_json(SITES_DIR / "registry.json", reg)
+    _flwr_invalidate()
+    return {"site": name, "removed": True,
+            "note": "its key is unregistered; remove its device from the tailnet in the Tailscale admin console"}

@@ -48,10 +48,31 @@ pids+=($!)
 wait_port 9092 "SuperLink (fleet)"
 wait_port 8000 "SuperLink (control)"
 
-echo "== $SITES sites"
+echo "== $SITES sites, each with its own policy file"
+# A model description (task model-spec) and a small synthetic .npz dataset per site. Every site
+# but the last approves the description; the last has not, so it must refuse with its reason.
+cat > "$WORK/model.json" <<'JSON'
+{"name": "ci-mlp", "input": [4], "classes": ["no", "yes"], "lr": 0.01,
+ "layers": [{"type": "linear", "out": 16}, {"type": "relu"}, {"type": "linear", "out": 2}]}
+JSON
+for ((i = 0; i < SITES; i++)); do
+  mkdir -p "$WORK/site-$i"
+  python3 -I - "$WORK/site-$i/tab.npz" "$i" <<'PY'
+import sys, numpy as np
+rng = np.random.default_rng(int(sys.argv[2])); y = rng.integers(0, 2, 300)
+np.savez(sys.argv[1], x=(rng.normal(size=(300, 4)) + y[:, None] * 1.5).astype(np.float32), y=y)
+PY
+  P="$WORK/site-$i/policy.json"
+  python3 -m fedfleet.site_cli --policy "$P" init --name "site-$i" --allow-builtin >/dev/null
+  python3 -m fedfleet.site_cli --policy "$P" add-dataset tab "$WORK/site-$i/tab.npz" --format npz >/dev/null
+  if [ "$i" -lt $((SITES - 1)) ]; then
+    python3 -m fedfleet.site_cli --policy "$P" approve "$WORK/model.json" --yes >/dev/null
+  fi
+done
+SPEC="'$(python3 -c 'import sys; from fedfleet.spec import check; print(check(open(sys.argv[1]).read())["json"])' "$WORK/model.json")'"
 for ((i = 0; i < SITES; i++)); do
   FLWR_HOME="$WORK/site-$i" flower-supernode --insecure --superlink 127.0.0.1:9092 \
-    --node-config "partition-id=$i num-partitions=$SITES" --port $((9094 + i)) \
+    --node-config "partition-id=$i num-partitions=$SITES policy-path=\"$WORK/site-$i/policy.json\"" --port $((9094 + i)) \
     > "$WORK/logs/site-$i.log" 2>&1 < /dev/null &
   pids+=($!)
 done
@@ -65,9 +86,9 @@ for _ in $(seq 1 60); do [ "$(online)" -ge "$SITES" ] && break; sleep 2; done
 [ "$(online)" -ge "$SITES" ] || { echo "!! only $(online) of $SITES sites registered"; exit 1; }
 echo "   $SITES sites online"
 
-run() {   # $1 = name, $2 = extra run config
+run() {   # $1 = name, $2 = extra run config, $3 = min-nodes (default: all sites)
   local name="$1" cfg out run_id t0 status
-  cfg="num-server-rounds=$ROUNDS min-nodes=$SITES round-timeout=300.0 metrics-dir='$WORK/runs/$name' $2"
+  cfg="num-server-rounds=$ROUNDS min-nodes=${3:-$SITES} round-timeout=300.0 metrics-dir='$WORK/runs/$name' $2"
   echo "== run $name ($cfg)"
   out=$(flwr run . ci --run-config "$cfg" 2>&1) || { echo "$out"; return 1; }
   run_id=$(sed -n 's/.*Successfully started run \([0-9][0-9]*\).*/\1/p' <<<"$out" | head -1)
@@ -89,7 +110,10 @@ run() {   # $1 = name, $2 = extra run config
 run plain ""
 run secagg "secagg=true"
 run cifar "task='cifar10-cnn' compression='int8'"   # second task plug-in, synthetic images
+# Third task kind: a model description on each site's own data; the last site has not approved it.
+run spec "task='model-spec' model-spec=$SPEC dataset='tab' lr=0.01" $((SITES - 1))
 
 echo "== checks"
 python3 scripts/ci_check_runs.py --rounds "$ROUNDS" --sites "$SITES" "$WORK/runs/plain" "$WORK/runs/secagg" \
-  --task-run "$WORK/runs/cifar:cifar10-cnn"
+  --task-run "$WORK/runs/cifar:cifar10-cnn" \
+  --task-run "$WORK/runs/spec:model-spec:$((SITES - 1)):has not approved"
