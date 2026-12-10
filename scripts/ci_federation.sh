@@ -63,7 +63,7 @@ rng = np.random.default_rng(int(sys.argv[2])); y = rng.integers(0, 2, 300)
 np.savez(sys.argv[1], x=(rng.normal(size=(300, 4)) + y[:, None] * 1.5).astype(np.float32), y=y)
 PY
   P="$WORK/site-$i/policy.json"
-  python3 -m fedfleet.site_cli --policy "$P" init --name "site-$i" >/dev/null
+  python3 -m fedfleet.site_cli --policy "$P" init --name "site-$i" --allow-builtin >/dev/null
   python3 -m fedfleet.site_cli --policy "$P" add-dataset tab "$WORK/site-$i/tab.npz" --format npz >/dev/null
   if [ "$i" -lt $((SITES - 1)) ]; then
     python3 -m fedfleet.site_cli --policy "$P" approve "$WORK/model.json" --yes >/dev/null

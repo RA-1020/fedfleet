@@ -1,6 +1,7 @@
 """The site owner's tool: this site's datasets and the models it agrees to train.
 
-    python -m fedfleet.site_cli init --name hospital-a
+    python -m fedfleet.site_cli init --name hospital-a       # also makes this site's key pair
+    python -m fedfleet.site_cli setup --kit kit.json         # after the operator approves the join
     python -m fedfleet.site_cli add-dataset xray /data/xray --format image-folder
     python -m fedfleet.site_cli review model.json      # what the model is, its size and hash
     python -m fedfleet.site_cli approve model.json     # shows the same, then asks
@@ -10,8 +11,15 @@
     python -m fedfleet.site_cli show
 
 Everything is kept in this machine's policy file (fedfleet/site_policy.py; --policy to use
-another path). Nothing here contacts the aggregator: approving is the site's own decision, made
-on the site. Get a model's description (JSON) from the FedFleet console.
+another path) and the folder it is in. Nothing here contacts the aggregator: approving is the
+site's own decision, made on the site. Get a model's description (JSON) from the FedFleet console.
+
+Joining: init makes the site's identity key pair next to the policy file and prints the public
+key; paste that into the console's join form (the private key never leaves this machine). The
+operator approves and the console gives a startup kit; setup checks it and writes the CA
+certificate and a start script, then prints the two commands to run: tailscale up (once, with
+the kit's one-time key) and the start script. A joined site trains only described models on its
+own datasets unless it was initialised with --allow-builtin.
 """
 from __future__ import annotations
 
@@ -19,8 +27,30 @@ import argparse
 import sys
 from pathlib import Path
 
+import json
+import os
+import shlex
+import time
+
 from fedfleet import site_policy as sp
 from fedfleet.spec import SpecError, check
+
+KIT_FORMAT = "fedfleet-startup-kit/1"
+
+
+def _make_key(folder: Path, name: str) -> str:
+    """This site's identity: NIST P-384, OpenSSH format, as Flower's SuperNode auth uses."""
+    from cryptography.hazmat.primitives import serialization as ser
+    from cryptography.hazmat.primitives.asymmetric import ec
+    priv, pub = folder / "site.key", folder / "site.pub"
+    if not priv.exists():
+        key = ec.generate_private_key(ec.SECP384R1())
+        fd = os.open(priv, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.OpenSSH, ser.NoEncryption()))
+        line = key.public_key().public_bytes(ser.Encoding.OpenSSH, ser.PublicFormat.OpenSSH).decode()
+        pub.write_text(f"{line} {name}\n")
+    return pub.read_text().strip()
 
 
 def _review(info: dict) -> None:
@@ -34,12 +64,81 @@ def _review(info: dict) -> None:
         print(f"  {row['layer']:>2}  {row['type']:<16} -> {str(row['out_shape']):<16} {row['params']:>10,}")
 
 
+def _setup(path: Path, policy: dict, kit_path: Path, port: int | None = None) -> int:
+    """Check a startup kit against this site, write the CA and a start script."""
+    kit = json.loads(kit_path.read_text())
+    folder = path.parent
+    if kit.get("format") != KIT_FORMAT:
+        print("this is not a FedFleet startup kit")
+        return 1
+    if kit.get("site") != policy.get("site"):
+        print(f"this kit is for site {kit.get('site')!r}, but this site is {policy.get('site')!r}")
+        return 1
+    pub = folder / "site.pub"
+    if not pub.exists():
+        print("no site key here: run init on this machine first")
+        return 1
+    import base64
+    import hashlib
+    blob = base64.b64decode(pub.read_text().split()[1])
+    mine = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    if kit.get("fingerprint") != mine:
+        print("this kit was issued for a different key than this site's; ask for a new one")
+        return 1
+    if not str(kit.get("ca_pem", "")).startswith("-----BEGIN CERTIFICATE-----"):
+        print("the kit has no CA certificate")
+        return 1
+    (folder / "ca.pem").write_text(kit["ca_pem"])
+    node_cfg = f'policy-path="{path}"'
+    start = folder / "run-site.sh"
+    if port is not None and not 1024 <= port <= 65535:
+        print("--port must be between 1024 and 65535")
+        return 1
+    start.write_text("#!/usr/bin/env bash\n"
+                     "# FedFleet site " + policy["site"] + ": written by site_cli setup.\n"
+                     "set -euo pipefail\n"
+                     "export FLWR_DISABLE_RUNTIME_DEPENDENCY_INSTALLATION=1\n"
+                     f"export FLWR_HOME={shlex.quote(str(folder / 'flwr'))}\n"
+                     f"PORT=\"${{FEDFLEET_SITE_PORT:-{port or ''}}}\"\n"
+                     "exec flower-supernode ${PORT:+--port \"$PORT\"}"
+                     f" --superlink {shlex.quote(kit['superlink'])}"
+                     f" --root-certificates {shlex.quote(str(folder / 'ca.pem'))}"
+                     f" --auth-supernode-private-key {shlex.quote(str(folder / 'site.key'))}"
+                     f" --node-config {shlex.quote(node_cfg)}\n")
+    os.chmod(start, 0o700)
+    print(f"site {policy['site']} is set up (node {kit.get('node_id')}, residency {kit.get('residency')}).")
+    ts = kit.get("tailscale")
+    step = 1
+    if ts:
+        if time.time() > float(ts.get("valid_until", 0)):
+            print("the kit's Tailscale key has expired (they last an hour): ask the operator for a new kit")
+            return 1
+        print(f"{step}. join the private network (once; the key works one time only):")
+        print(f"   sudo tailscale up --auth-key={ts['auth_key']} --advertise-tags={','.join(ts['tags'])}"
+              f" --hostname={ts['hostname']}")
+        step += 1
+    else:
+        print(f"{step}. the operator will give this machine Tailscale access with tag:guest-site")
+        step += 1
+    print(f"{step}. start the site (keep it running; add your datasets and approvals first):")
+    print(f"   {start}")
+    print(f"then delete {kit_path}: it holds a one-time key and is not needed again.")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m fedfleet.site_cli", description=__doc__.split("\n")[0])
     ap.add_argument("--policy", default=sp.DEFAULT_PATH, help=f"policy file (default {sp.DEFAULT_PATH})")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("init", help="create this site's policy file")
+    p = sub.add_parser("init", help="create this site's policy file and key pair")
     p.add_argument("--name", required=True)
+    p.add_argument("--allow-builtin", action="store_true",
+                   help="also run FedFleet's built-in tasks (they need node config partition-id)")
+    sub.add_parser("public-key", help="print this site's public key (for the join form)")
+    p = sub.add_parser("setup", help="prepare this site from the startup kit the console gave")
+    p.add_argument("--kit", required=True)
+    p.add_argument("--port", type=int, help="local port for this site's Flower process (only if this "
+                   "machine runs more than one site; FEDFLEET_SITE_PORT overrides it at start)")
     p = sub.add_parser("add-dataset", help="tell FedFleet where a dataset is on this machine")
     p.add_argument("name")
     p.add_argument("path")
@@ -68,14 +167,27 @@ def main(argv=None) -> int:
             if path.exists():
                 print(f"{path} already exists")
                 return 1
-            sp.save(path, {"site": a.name, "datasets": {}, "approved_specs": {}})
+            if not all(c.isalnum() or c == "-" for c in a.name) or a.name != a.name.lower():
+                print("name: lower-case letters, digits and hyphens")
+                return 1
+            policy = {"site": a.name, "datasets": {}, "approved_specs": {}}
+            if not a.allow_builtin:
+                policy["builtin_tasks"] = []
+            sp.save(path, policy)
+            os.chmod(path.parent, 0o700)
             print(f"created {path}")
+            print("public key (paste it into the join form):")
+            print(_make_key(path.parent, a.name))
             return 0
         policy = sp.load(path)
         if policy is None:
             print(f"no policy at {path}; run init first")
             return 1
-        if a.cmd == "add-dataset":
+        if a.cmd == "public-key":
+            print(_make_key(path.parent, policy["site"]))
+        elif a.cmd == "setup":
+            return _setup(path, policy, Path(a.kit).expanduser(), a.port)
+        elif a.cmd == "add-dataset":
             data = Path(a.path).expanduser().resolve()
             if not data.exists():
                 print(f"{data} does not exist")

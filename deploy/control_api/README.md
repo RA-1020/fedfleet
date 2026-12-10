@@ -17,6 +17,11 @@ opened on the VM.
 | GET | `/sites` | the sites the aggregator knows (`flwr supernode ls`: id, online or offline, since when), the Azure site's power, minutes and budget, and the elasticity controller's last 5 events |
 | GET | `/overview` | `/status`, `/sites` and every run with its live state (queued, running, finished, stoppable) in one call: what the console polls |
 | GET | `/estimate` | `?task&rounds&min_nodes&head_only&compression&secagg`: median seconds, bytes and cost per round from earlier rounds of exactly that kind (DP runs excluded), times the rounds; `"basis": "none"` when there is no such round, never a guess |
+| POST | `/joins` | a site asks to join: `{"site", "public_key", "residency": "apac"\|"eu", "contact"}`. The key is made on the site by `python -m fedfleet.site_cli init` (ECDSA P-384, the format Flower's site authentication uses); the private key never leaves the site |
+| GET | `/joins` | join requests and their status (no keys or secrets) |
+| POST | `/joins/{id}/approve` | registers the site's key with Flower (`flwr supernode register`), mints a one-time, one-hour, pre-approved Tailscale key with `tag:guest-site` and the residency tag (if the OAuth client is installed, `tailscale-oauth.conf`), and returns the **startup kit** once: aggregator address, CA certificate, that key, the deployed FedFleet commit. The kit is never stored |
+| POST | `/joins/{id}/reject` | |
+| POST | `/sites/{name}/remove` | unregisters a joined site's key (`flwr supernode unregister`); it can no longer connect |
 | POST | `/operations/site2` | `{"action": "start"\|"stop", "confirm": "site2"}`: leaves `~/fedfleet-elastic/command.json` for the elasticity controller, the only holder of the Azure credential. It starts the VM only under the daily budget, as its own (so it is deallocated after its idle time), and never deallocates during a run or while a person holds the VM |
 
 `POST /runs` calls `flwr run ~/fedfleet fedfleet-vm` on the VM with fixed data, backbone and

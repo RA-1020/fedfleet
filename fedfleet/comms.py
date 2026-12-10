@@ -360,7 +360,7 @@ class CommsFedAvg(Strategy):
             sent = self._sent.get(node)
             site = rec.get("site")
             rows.append({
-                "site": None if site is None else int(site),
+                "site": None if site is None or int(site) < 0 else int(site),   # -1: a joined site
                 "node": node,
                 "num_examples": None if rec.get("num-examples") is None else int(rec["num-examples"]),
                 "train_loss": rec.get("train_loss"),

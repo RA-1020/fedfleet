@@ -23,6 +23,10 @@ const ROUTES = [
   ["GET", /^\/specs\/[0-9a-f]{64}$/],
   ["POST", /^\/specs$/],
   ["POST", /^\/specs\/[0-9a-f]{64}\/(approve|reject)$/],
+  ["GET", /^\/joins$/],
+  ["POST", /^\/joins$/],
+  ["POST", /^\/joins\/[0-9a-f]{16}\/(approve|reject)$/],
+  ["POST", /^\/sites\/[a-z0-9][a-z0-9-]{1,30}\/remove$/],
 ];
 // Largest request body per route: a model description can list up to 32 layers and 100 classes.
 const BODY_LIMIT = { "/specs": 12000 };
