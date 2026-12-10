@@ -33,6 +33,13 @@ deallocated, the budget allows it and no person holds it), and it is not scaled 
 scheduled request is less than lead_s away. Without that file the controller lags (reacts to
 queued runs only), as before. Both files are written by scripts/e6_run.py and removed after it.
 
+Console requests (task 11.1 v2): POST /operations/site2 on the control API leaves
+~/fedfleet-elastic/command.json, {"action": "start"|"stop", "at": <epoch>}; the next tick takes
+it (and deletes it). start: start the VM if it is off and today's minutes are under the budget,
+as the controller's own, so scale-in deallocates it once it has been idle for idle_s. stop:
+deallocate the VM unless a run is in progress or a person holds it. A request older than
+COMMAND_MAX_AGE_S is dropped. Each outcome is an event, so the console can show why.
+
 Every action is appended to ~/fedfleet-elastic/events.jsonl (for the elasticity measurements)
 and the current state is in ~/fedfleet-elastic/state.json (read by /status and the exporter).
 """
@@ -60,6 +67,7 @@ VM = os.environ.get("AZ_VM", "fedfleet-site2")
 TICK_S = int(os.environ.get("ELASTIC_TICK_S", "20"))
 IDLE_S = int(os.environ.get("ELASTIC_IDLE_S", "600"))             # 10 min without work -> deallocate
 JOIN_GRACE_S = int(os.environ.get("ELASTIC_JOIN_GRACE_S", "300"))  # VM up this long, site still missing -> flag
+COMMAND_MAX_AGE_S = 600     # a console request not taken within 10 min is dropped
 QUEUE_TIMEOUT_S = int(os.environ.get("ELASTIC_QUEUE_TIMEOUT_S", "900"))
 BUDGET_MIN = float(os.environ.get("ELASTIC_BUDGET_MIN_PER_DAY", "180"))   # 3 h of B2s per UTC day
 RATE_PER_HOUR = float(os.environ.get("ELASTIC_VM_RATE_PER_HOUR", "0.0448"))  # deploy/rates.toml B2s
@@ -264,6 +272,8 @@ class Controller:
             log(f"flower: {e!r}")
             return
         st["queue_length"], st["sites_online"], st["run_active"] = len(queue), online, active
+        self.console_command(now, power, active, held, spent, budget_min)
+        power = st["vm_power"]
         st["site_not_joined"] = bool(st.get("join_flagged"))
         if active or queue:
             st["last_busy"] = now
@@ -335,6 +345,42 @@ class Controller:
             st["started_by_controller"] = False
 
         self.save()
+
+    def console_command(self, now: float, power: str, active: bool, held: bool, spent: float,
+                        budget_min: float) -> None:
+        f = self.root / "command.json"
+        if not f.exists():
+            return
+        try:
+            cmd = json.loads(f.read_text())
+        except (OSError, json.JSONDecodeError):
+            cmd = {}
+        f.unlink(missing_ok=True)
+        st, action = self.st, cmd.get("action")
+        if action not in ("start", "stop") or now - float(cmd.get("at") or 0) > COMMAND_MAX_AGE_S:
+            self.event(now, "console_command_dropped", action=action)
+            return
+        if action == "start":
+            if power not in ("deallocated", "stopped"):
+                self.event(now, "console_start_refused", reason=f"vm is {power}")
+            elif spent >= budget_min:
+                self.event(now, "console_start_refused", reason="daily budget used",
+                           minutes_today=round(spent, 1), budget=budget_min)
+            else:
+                code = self.az.start()
+                st.update(started_by_controller=True, started_at=now, last_busy=now, vm_power="starting")
+                self.event(now, "console_start", azure_status=code, minutes_today=round(spent, 1))
+        else:
+            if active:
+                self.event(now, "console_stop_refused", reason="a run is in progress")
+            elif held:
+                self.event(now, "console_stop_refused", reason="held by a person (cloud_up.sh)")
+            elif power not in ("running", "starting"):
+                self.event(now, "console_stop_refused", reason=f"vm is {power}")
+            else:
+                code = self.az.deallocate()
+                st.update(started_by_controller=False, vm_power="deallocating")
+                self.event(now, "console_stop", azure_status=code, up_s=round(now - st.get("running_since", now), 1))
 
     def save(self) -> None:
         tmp = self.root / "state.tmp"

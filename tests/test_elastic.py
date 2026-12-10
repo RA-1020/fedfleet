@@ -230,3 +230,49 @@ def test_no_schedule_means_lag_as_before(tmp_path):
     (tmp_path / "schedule.json").write_text("not json")
     c.tick(1000)
     assert az.calls == []                          # nothing queued, no valid schedule: no start
+
+
+def command(tmp_path, action, at=1000.0):
+    (tmp_path / "command.json").write_text(json.dumps({"action": action, "at": at}))
+
+
+def test_console_start_is_the_controllers_and_scales_in_when_idle(tmp_path):
+    c, az, w = make(tmp_path, online=2)
+    command(tmp_path, "start")
+    c.tick(1000)
+    assert az.calls == ["start"] and c.st["started_by_controller"]
+    assert not (tmp_path / "command.json").exists() and "console_start" in events(tmp_path)
+    az.p = "running"
+    c.tick(1000 + 590)
+    assert az.calls == ["start"]
+    c.tick(1000 + 610)                             # idle 10 min with nothing queued -> off again
+    assert az.calls == ["start", "deallocate"]
+
+
+def test_console_start_respects_budget_and_age(tmp_path):
+    c, az, w = make(tmp_path)
+    c.st["minutes"] = {el.utc_day(1000): 180.0}
+    command(tmp_path, "start")
+    c.tick(1000)
+    assert az.calls == [] and "console_start_refused" in events(tmp_path)
+    c.st["minutes"] = {}
+    command(tmp_path, "start", at=0.0)             # 1000 s old: dropped
+    c.tick(1001)
+    assert az.calls == [] and "console_command_dropped" in events(tmp_path)
+
+
+def test_console_stop_never_during_a_run_or_a_hold(tmp_path):
+    c, az, w = make(tmp_path, power="running", online=3, active=True)
+    command(tmp_path, "stop")
+    c.tick(1000)
+    assert az.calls == []
+    w.active = False
+    (tmp_path / "hold").write_text("")
+    command(tmp_path, "stop", at=1020)
+    c.tick(1020)
+    assert az.calls == []
+    (tmp_path / "hold").unlink()
+    command(tmp_path, "stop", at=1040)
+    c.tick(1040)
+    assert az.calls == ["deallocate"] and not c.st["started_by_controller"]
+    assert events(tmp_path).count("console_stop_refused") == 2 and "console_stop" in events(tmp_path)

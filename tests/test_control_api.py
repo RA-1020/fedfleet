@@ -345,3 +345,137 @@ def test_local_dp_mode():
     assert not exceeds
     exceeds, _ = api._next_release_exceeds({**dp, "releases": 3}, 25.0)
     assert exceeds
+
+
+# ------------------------------------------------------------------ v2 (console) endpoints
+
+def test_v2_endpoints_need_the_key():
+    for path in ("/tasks", "/sites", "/overview", "/estimate"):
+        assert c.get(path).status_code == 401, path
+    assert c.post("/runs/x/stop").status_code == 401
+    assert c.post("/operations/site2", json={"action": "start", "confirm": "site2"}).status_code == 401
+
+
+def test_tasks_list_and_task_in_run_config():
+    t = c.get("/tasks", headers=KEY).json()
+    names = {x["name"]: x for x in t["tasks"]}
+    assert t["default"] == "radioml-vit" and set(names) == {"radioml-vit", "cifar10-cnn"}
+    assert names["cifar10-cnn"]["supports_head_only"] is False
+    assert names["cifar10-cnn"]["aggregator_has_data"] is False        # nothing in the fake home
+    cfg = api._run_config(api.RunRequest(name="img", task="cifar10-cnn"), "/tmp/m")
+    assert 'task="cifar10-cnn"' in cfg and "head-only=false" in cfg and "lr=0.0005" in cfg
+    assert 'data-path="~/fedfleet-data/cifar-10-python.tar.gz"' in cfg and 'backbone-path=""' in cfg
+    radio = api._run_config(api.RunRequest(name="r"), "/tmp/m")
+    assert 'task="radioml-vit"' in radio and "head-only=true" in radio and "RML2016" in radio
+    r = c.post("/runs", json={"name": "bad-task", "task": "mnist"}, headers=KEY)
+    assert r.status_code == 422 and "unknown task" in r.json()["detail"]
+
+
+def test_resume_refused_across_tasks():
+    f = HOME / "fedfleet-runs-imgrun"
+    f.mkdir()
+    (f / "latest_checkpoint.pt").write_bytes(b"x")
+    (f / "rounds.jsonl").write_text(json.dumps({"round": 1, "task": "cifar10-cnn"}) + "\n")
+    r = c.post("/runs", json={"name": "imgrun", "rounds": 3, "resume": True}, headers=KEY)
+    assert r.status_code == 409 and "own task (cifar10-cnn)" in r.json()["detail"]
+
+
+def test_sites_and_overview():
+    orig = api._flwr_json
+
+    def fake(*args):
+        if args[0] == "supernode":
+            return {"nodes": [{"node-id": "1", "status": "online", "online-at": "t", "owner-name": "x"},
+                              {"node-id": "2", "status": "offline"}]}
+        return {"runs": [{"run-id": "77", "status": "running", "status-details": ""}]}
+    api._flwr_json = fake
+    try:
+        live = HOME / "fedfleet-runs-live"
+        live.mkdir()
+        (live / "rounds.jsonl").write_text(json.dumps({"round": 1, "global_acc": 0.3, "timestamp": 2e9,
+                                                       "task": "cifar10-cnn", "mode": "full-model"}) + "\n")
+        (live / "active_run.json").write_text(json.dumps({"run_id": "77", "request": {"rounds": 5}}))
+        s = c.get("/sites", headers=KEY).json()
+        assert s["online"] == 1 and len(s["sites"]) == 2 and "owner_name" not in s["sites"][0]
+        o = c.get("/overview", headers=KEY).json()
+        assert o["aggregator_reachable"] and o["sites"]["online"] == 1 and "services" in o["status"]
+        top = o["runs"][0]
+        assert top["run"] == "fedfleet-runs-live" and top["state"] == "running" and top["stoppable"]
+        assert top["task"] == "cifar10-cnn" and top["target_rounds"] == 5
+        assert {r["run"] for r in o["runs"]} >= {"fedfleet-runs-crash", "fedfleet-runs-e9/a"}
+        new = HOME / "fedfleet-runs-new"                  # started, only round 0 logged so far
+        new.mkdir()
+        (new / "rounds.jsonl").write_text(json.dumps({"round": 0, "global_acc": 0.1, "timestamp": 3e9}) + "\n")
+        (new / "active_run.json").write_text(json.dumps({"run_id": "77", "request": {"task": "cifar10-cnn"}}))
+        first = c.get("/overview", headers=KEY).json()["runs"][0]
+        assert first["run"] == "fedfleet-runs-new" and first["task"] == "cifar10-cnn" and first["rounds"] == 0
+        (new / "active_run.json").unlink()
+    finally:
+        api._flwr_json = orig
+        (live / "active_run.json").unlink()
+
+
+def test_stop_running_and_queued_runs():
+    assert c.post("/runs/never-started/stop", headers=KEY).status_code == 404
+    assert c.post("/runs/Bad Name/stop", headers=KEY).status_code in (404, 422)
+    q = api.ELASTIC_DIR / "queue"
+    q.mkdir(parents=True, exist_ok=True)
+    (q / "waiting.json").write_text(json.dumps({"queued_at": 1, "request": {"name": "waiting"}}))
+    r = c.post("/runs/waiting/stop", headers=KEY)
+    assert r.status_code == 202 and r.json()["stopped"] == "dequeued" and not (q / "waiting.json").exists()
+    f = HOME / "fedfleet-runs-tostop"
+    f.mkdir()
+    (f / "active_run.json").write_text(json.dumps({"run_id": "55"}))
+    api._run_active = lambda rid: False
+    assert c.post("/runs/tostop/stop", headers=KEY).status_code == 409
+    api._run_active = lambda rid: True
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, "stopped", "")
+    orig = api.subprocess.run
+    api.subprocess.run = fake_run
+    try:
+        r = c.post("/runs/tostop/stop", headers=KEY)
+        assert r.status_code == 202 and r.json()["run_id"] == "55"
+        assert seen["cmd"][1:] == ["stop", "55", "fedfleet-vm"]
+    finally:
+        api.subprocess.run = orig
+        api._run_active = lambda run_id: False
+
+
+def test_estimate_uses_matching_earlier_rounds_only():
+    e = c.get("/estimate?task=cifar10-cnn&rounds=4", headers=KEY).json()
+    assert e["basis"] == "none"
+    folder = HOME / "fedfleet-runs-est"
+    folder.mkdir()
+    rows = [{"round": n, "task": "radioml-vit", "mode": "head-only", "compression": "none", "nodes_replied": 3,
+             "bytes_up": 84744, "cost": {"wall_seconds": s, "provider_usd": 0.001, "customer_usd": 0.002,
+                                         "total_usd": 0.003}} for n, s in ((1, 10.0), (2, 20.0), (3, 30.0))]
+    (folder / "rounds.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    e = c.get("/estimate?task=radioml-vit&rounds=4&min_nodes=3", headers=KEY).json()
+    assert e["basis"].startswith("median") and e["samples"] >= 3 and "fedfleet-runs-est" in e["from_runs"]
+    assert e["per_round"]["seconds"] == 20.0 and e["total"]["seconds"] == 80.0
+    assert c.get("/estimate?task=mnist", headers=KEY).status_code == 422
+    assert c.get("/estimate?task=radioml-vit&compression=int8&min_nodes=3", headers=KEY).json()["basis"] == "none"
+
+
+def test_site2_operation_rules():
+    body = {"action": "start", "confirm": "site2"}
+    assert c.post("/operations/site2", json=body, headers=KEY).status_code == 503   # no controller state
+    api.ELASTIC_DIR.mkdir(parents=True, exist_ok=True)
+    state = api.ELASTIC_DIR / "state.json"
+    state.write_text(json.dumps({"vm_power": "deallocated", "vm_minutes_today": 200, "budget_minutes_per_day": 180}))
+    assert c.post("/operations/site2", json={**body, "confirm": "yes"}, headers=KEY).status_code == 422
+    r = c.post("/operations/site2", json=body, headers=KEY)
+    assert r.status_code == 409 and "budget" in r.json()["detail"]
+    state.write_text(json.dumps({"vm_power": "deallocated", "vm_minutes_today": 10, "budget_minutes_per_day": 180}))
+    assert c.post("/operations/site2", json=body, headers=KEY).status_code == 202
+    assert json.loads((api.ELASTIC_DIR / "command.json").read_text())["action"] == "start"
+    assert c.post("/operations/site2", json={"action": "stop", "confirm": "site2"}, headers=KEY).status_code == 409
+    state.write_text(json.dumps({"vm_power": "running", "held_by_person": True}))
+    r = c.post("/operations/site2", json={"action": "stop", "confirm": "site2"}, headers=KEY)
+    assert r.status_code == 409 and "holding" in r.json()["detail"]
+    (api.ELASTIC_DIR / "command.json").unlink()
+    state.unlink()

@@ -1,11 +1,14 @@
 # FedFleet gateway (WBS 12.1, minimal)
 
 A Cloudflare Worker in front of the control API (`deploy/control_api`). It passes only these
-routes: `GET /healthz`, `GET /status`, `GET /runs`, `GET /runs/<name>`, `POST /runs`. For each
-request it:
+routes: `GET /healthz`, `GET /status`, `GET /runs`, `GET /runs/<name>`, `POST /runs`, and for
+the console `POST /runs/<name>/stop`, `GET /tasks`, `GET /sites`, `GET /overview`,
+`GET /estimate` (the only route whose query string is passed on, and only letters, digits and
+`_=&.-`) and `POST /operations/site2`. For each request it:
 
 1. checks `Authorization: Bearer <API_TOKEN>` (a Worker secret);
-2. applies a rate limit of 20 requests a minute per caller IP and method;
+2. applies a rate limit per caller IP: 10 writes (POST) a minute, and separately 120 reads
+   (GET) a minute so the console can poll `/overview` every few seconds;
 3. forwards to the control API through a **Workers VPC Service**: a Cloudflare Tunnel run by
    `cloudflared` on the Oracle VM, which connects outward only. The API has no public address
    and the VM opens no inbound port. The Worker adds `X-FedFleet-Origin-Key` (secret

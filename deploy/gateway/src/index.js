@@ -3,7 +3,9 @@
 // 3. A per-caller rate limit applies. 4. The request goes to the control API on the Oracle VM
 //    through a Workers VPC Service (a Cloudflare Tunnel from the VM; no public address, no
 //    inbound port), with the origin key the API checks.
-// Secrets (wrangler secret put): API_TOKEN, ORIGIN_KEY. Bindings (wrangler.toml): CONTROL_API, LIMITER.
+// Secrets (wrangler secret put): API_TOKEN, ORIGIN_KEY. Bindings (wrangler.toml): CONTROL_API,
+// LIMITER (writes: POST, 10 a minute) and READ_LIMITER (reads: GET, 120 a minute, enough for the
+// console polling every few seconds).
 
 const ROUTES = [
   ["GET", /^\/healthz$/],
@@ -11,7 +13,16 @@ const ROUTES = [
   ["GET", /^\/runs$/],
   ["GET", /^\/runs\/[a-z0-9][a-z0-9.\-/]{0,80}$/],
   ["POST", /^\/runs$/],
+  ["POST", /^\/runs\/[a-z0-9][a-z0-9-]{0,39}\/stop$/],
+  ["GET", /^\/tasks$/],
+  ["GET", /^\/sites$/],
+  ["GET", /^\/overview$/],
+  ["GET", /^\/estimate$/],
+  ["POST", /^\/operations\/site2$/],
 ];
+// The only route that takes a query string; anything else is dropped before forwarding.
+const QUERY_ROUTES = new Set(["/estimate"]);
+const QUERY_OK = /^\?[A-Za-z0-9_=&.\-]{0,300}$/;
 const ORIGIN = "http://127.0.0.1:8088";
 
 function json(status, body) {
@@ -44,10 +55,16 @@ export default {
     const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
     if (!token || !sameToken(token, env.API_TOKEN)) return json(401, { error: "missing or wrong token" });
 
-    if (env.LIMITER) {
+    const limiter = request.method === "GET" ? (env.READ_LIMITER || env.LIMITER) : env.LIMITER;
+    if (limiter) {
       const key = request.headers.get("cf-connecting-ip") || "unknown";
-      const { success } = await env.LIMITER.limit({ key: `${key}:${request.method}` });
+      const { success } = await limiter.limit({ key: `${key}:${request.method}` });
       if (!success) return json(429, { error: "rate limit exceeded, try again in a minute" });
+    }
+    let search = "";
+    if (QUERY_ROUTES.has(url.pathname) && url.search) {
+      if (!QUERY_OK.test(url.search)) return json(400, { error: "bad query string" });
+      search = url.search;
     }
 
     // Who is calling, for the control API's audit log: the caller's address and client as
@@ -67,7 +84,7 @@ export default {
       if (body.length > 2000) return json(413, { error: "body too large" });
     }
     try {
-      const upstream = await env.CONTROL_API.fetch(ORIGIN + url.pathname, { method: request.method, headers, body });
+      const upstream = await env.CONTROL_API.fetch(ORIGIN + url.pathname + search, { method: request.method, headers, body });
       return new Response(upstream.body, {
         status: upstream.status,
         headers: { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store" },
