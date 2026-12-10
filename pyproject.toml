@@ -28,6 +28,7 @@ serverapp = "fedfleet.server_app:app"
 clientapp = "fedfleet.client_app:app"
 
 [tool.flwr.app.config]
+task = "radioml-vit"         # what to learn: a module in fedfleet/tasks/ (radioml-vit, cifar10-cnn)
 num-server-rounds = 10
 fraction-train = 1.0
 min-nodes = 2               # a round starts with and is aggregated from at least this many sites

@@ -137,7 +137,7 @@ class SecAggFedAvg(LegacyFedAvg):
         self.rec.max_seen = max(getattr(self.rec, "max_seen", 0), online)
         self.rec._row = {
             "round": server_round + self.offset,
-            "mode": "head-only" if self.rec.head_only else "full-model",
+            "mode": "head-only" if self.rec.head_only else "full-model", "task": self.rec.task,
             "compression": "none",
             "nodes_online": online,
             "nodes_registered": self.rec.max_seen,

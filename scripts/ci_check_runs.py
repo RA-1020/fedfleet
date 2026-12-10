@@ -1,9 +1,11 @@
 """Checks for the CI federation (scripts/ci_federation.sh, task 15.2).
 
-    python3 scripts/ci_check_runs.py --rounds 2 --sites 3 <plain run folder> <secagg run folder>
+    python3 scripts/ci_check_runs.py --rounds 2 --sites 3 <plain run folder> <secagg run folder> \
+        [--task-run <folder>:<task name> ...]
 
 For each run: every round is logged, aggregated, and answered by every site, with a finite
-global accuracy. Then the two properties the live system was shown to have:
+global accuracy; each --task-run (a run of another task plug-in, fedfleet/tasks/) must pass
+the same checks and log its task name on every round. Then the two properties the live system was shown to have:
   * SecAgg+ gives the model plain averaging gives, up to its quantisation: Flower's SecAgg+
     rounds each value up or down at random (stochastic rounding), so the two runs are not
     bit-identical. Measured on 27 Nov (3 sites, 2 rounds, synthetic data): largest parameter
@@ -76,11 +78,19 @@ def main() -> None:
     ap.add_argument("--sites", type=int, required=True)
     ap.add_argument("plain", type=Path)
     ap.add_argument("secagg", type=Path)
+    ap.add_argument("--task-run", action="append", default=[], metavar="FOLDER:TASK")
     a = ap.parse_args()
 
     plain, secagg = rounds(a.plain), rounds(a.secagg)
     check_run("plain", plain, a.rounds, a.sites)
     check_run("secagg", secagg, a.rounds, a.sites)
+    for spec in a.task_run:
+        folder, _, task = spec.rpartition(":")
+        rows = rounds(Path(folder))
+        check_run(task, rows, a.rounds, a.sites)
+        wrong = {r.get("task") for r in rows} - {task}
+        if wrong:
+            fail(f"{task}: rounds logged task {sorted(map(str, wrong))}")
 
     worst_acc = max(abs(p["global_acc"] - s["global_acc"]) for p, s in zip(plain, secagg))
     if worst_acc > MAX_ACC_DIFF:

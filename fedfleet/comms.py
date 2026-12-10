@@ -167,7 +167,7 @@ class CommsFedAvg(Strategy):
     site, since a site that missed a round released nothing in it.
     """
 
-    def __init__(self, metrics_dir: str, head_only: bool, round_offset: int = 0,
+    def __init__(self, metrics_dir: str, head_only: bool, round_offset: int = 0, task: str = "radioml-vit",
                  rates: dict | None = None, compression: str = "none", dp: dict | None = None,
                  dp_state: dict | None = None, min_replies: int = 1, **kwargs) -> None:
         super().__init__()
@@ -216,6 +216,7 @@ class CommsFedAvg(Strategy):
         self.dir.mkdir(parents=True, exist_ok=True)
         self.metrics_file = self.dir / "rounds.jsonl"
         self.head_only = head_only
+        self.task = task
         self.compression = compression
         self._sent_arrays: ArrayRecord | None = None   # what this round sent (to decode updates)
         self._row: dict = {}
@@ -237,7 +238,7 @@ class CommsFedAvg(Strategy):
         self._t0 = time.perf_counter()
         self._row = {
             "round": server_round + self.round_offset,
-            "mode": "head-only" if self.head_only else "full-model",
+            "mode": "head-only" if self.head_only else "full-model", "task": self.task,
             "compression": self.compression,
             "nodes_online": online,
             "nodes_registered": self.max_seen,
@@ -369,7 +370,7 @@ class CommsFedAvg(Strategy):
         return None if self.accountant is None else json.dumps(self.accountant.state_dict())
 
     def _checkpoint(self, server_round: int, arrays: ArrayRecord) -> None:
-        state = {"round": server_round, "head_only": self.head_only,
+        state = {"round": server_round, "head_only": self.head_only, "task": self.task,
                  "state_dict": arrays.to_torch_state_dict(),
                  # The privacy ledger travels with the model it describes, so a resumed DP run
                  # keeps counting epsilon instead of restarting from zero (JSON text: plain data).

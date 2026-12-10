@@ -15,8 +15,8 @@ from torch.utils.data import DataLoader, Subset
 from fedfleet.comms import DP_FRACTION, CommsFedAvg, affordable_releases, ledger_max_epsilon, write_budget_note
 from fedfleet.cost import load_rates
 from fedfleet.compress import check_mode
-from fedfleet.data import public_test_set
-from fedfleet.model import build_model, count_params, exchanged_module
+from fedfleet.model import count_params
+from fedfleet.tasks import TaskError, task_of
 from fedfleet.secagg import run_secagg
 from fedfleet.task import evaluate, pick_device
 
@@ -26,12 +26,19 @@ app = ServerApp()
 @app.main()
 def main(grid: Grid, context: Context) -> None:
     cfg = context.run_config
-    head_only = bool(cfg["head-only"])
+    try:
+        task = task_of(cfg)               # fedfleet/tasks/: the model and data of this run
+    except TaskError as e:
+        print(f"[FedFleet] {e}; not starting")
+        return
+    head_only = bool(cfg["head-only"]) and task.SUPPORTS_HEAD_ONLY
+    if bool(cfg["head-only"]) and not head_only:
+        print(f"[FedFleet] task {task.NAME} has no frozen part: exchanging the full model")
     num_rounds = int(cfg["num-server-rounds"])
     metrics_dir = str(Path(str(cfg["metrics-dir"])).expanduser())
 
-    model = build_model(int(cfg["num-classes"]), str(cfg["backbone-path"]))
-    part = exchanged_module(model, head_only)
+    model = task.build_model(cfg)
+    part = task.exchanged(model, head_only)
     state = part.state_dict()
 
     ckpt = Path(metrics_dir) / "latest_checkpoint.pt"
@@ -43,6 +50,10 @@ def main(grid: Grid, context: Context) -> None:
             print(f"[FedFleet] resume requested but {ckpt} not found; starting from round 1")
         else:
             saved = torch.load(ckpt, map_location="cpu", weights_only=True)
+            if (saved.get("task") or "radioml-vit") != task.NAME:
+                print(f"[FedFleet] checkpoint belongs to task {saved.get('task') or 'radioml-vit'}, "
+                      f"not {task.NAME}; not resuming")
+                return
             if saved["head_only"] == head_only:
                 state = saved["state_dict"]
                 done_rounds = int(saved["round"])
@@ -58,7 +69,7 @@ def main(grid: Grid, context: Context) -> None:
               "nothing to do")
         return
 
-    print(f"[FedFleet] mode={'head-only' if head_only else 'full-model'}, "
+    print(f"[FedFleet] task={task.NAME}, mode={'head-only' if head_only else 'full-model'}, "
           f"exchanging {count_params(part):,} of {count_params(model):,} parameters")
 
     rates = None
@@ -151,8 +162,7 @@ def main(grid: Grid, context: Context) -> None:
 
     # Fixed public test set, disjoint from both the sites' data and the backbone's
     # pre-training data: one consistent convergence curve whichever sites are online.
-    public = public_test_set(str(cfg["data-path"]), int(cfg["num-classes"]),
-                             str(cfg["public-data-path"]))
+    public = task.public_test_set(cfg)
     public = Subset(public, range(min(len(public), 4000)))
     public_loader = DataLoader(public, batch_size=512)
 
@@ -175,7 +185,7 @@ def main(grid: Grid, context: Context) -> None:
               + ("equal weights (DP)" if dp else f"max weight {max_weight:g}")
               + f", clipping range {clipping_range:g}"
               + ("; site evaluation off under SecAgg+" if bool(cfg["site-eval"]) else ""))
-        recorder = CommsFedAvg(metrics_dir=metrics_dir, head_only=head_only,
+        recorder = CommsFedAvg(metrics_dir=metrics_dir, head_only=head_only, task=task.NAME,
                                round_offset=done_rounds, rates=rates, dp=dp,
                                dp_state=json.loads(saved_dp) if (saved_dp and noisy) else None)
 
@@ -195,6 +205,7 @@ def main(grid: Grid, context: Context) -> None:
     strategy = CommsFedAvg(
         metrics_dir=metrics_dir,
         head_only=head_only,
+        task=task.NAME,
         round_offset=done_rounds,
         rates=rates,
         compression=compression,
