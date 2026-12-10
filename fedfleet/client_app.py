@@ -18,6 +18,7 @@ from flwr.common.secure_aggregation.secaggplus_constants import RECORD_KEY_CONFI
 from flwr.compat.common import recorddict_compat as compat
 
 from fedfleet.compress import add_gaussian_noise, clip_update, compress, update_norm
+from fedfleet.site_policy import admit
 from fedfleet.tasks import task_of
 from fedfleet.task import evaluate, pick_device, train
 
@@ -34,9 +35,13 @@ def _setup(msg: Message, context: Context):
 
 
 def _build(context: Context):
-    """Model, the exchanged part of it, and this site's data loaders (no weights loaded)."""
-    cfg = context.run_config
+    """Model, the exchanged part of it, and this site's data loaders (no weights loaded).
+
+    The site's own policy (fedfleet/site_policy.py) is checked first, before any data is
+    opened: a refusal raises, and the aggregator logs the reason for this site and round."""
+    cfg = dict(context.run_config)
     task = task_of(cfg)                     # fedfleet/tasks/: the model and data of this run
+    cfg.update(admit(task.NAME, cfg, context.node_config))
     head_only = bool(cfg["head-only"]) and task.SUPPORTS_HEAD_ONLY
     model = task.build_model(cfg)
     part = task.exchanged(model, head_only)

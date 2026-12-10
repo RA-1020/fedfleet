@@ -31,6 +31,17 @@ def main(grid: Grid, context: Context) -> None:
     except TaskError as e:
         print(f"[FedFleet] {e}; not starting")
         return
+    spec_hash = None
+    if task.NAME == "model-spec":
+        from fedfleet.spec import SpecError, check
+        try:
+            info = check(str(cfg.get("model-spec", "")))
+        except SpecError as e:
+            print(f"[FedFleet] model description refused: {e}; not starting")
+            return
+        spec_hash = info["hash"]
+        print(f"[FedFleet] model {info['spec']['name']} ({info['params']:,} parameters, hash "
+              f"{spec_hash[:12]}) on each site's dataset {cfg.get('dataset')!r}")
     head_only = bool(cfg["head-only"]) and task.SUPPORTS_HEAD_ONLY
     if bool(cfg["head-only"]) and not head_only:
         print(f"[FedFleet] task {task.NAME} has no frozen part: exchanging the full model")
@@ -53,6 +64,9 @@ def main(grid: Grid, context: Context) -> None:
             if (saved.get("task") or "radioml-vit") != task.NAME:
                 print(f"[FedFleet] checkpoint belongs to task {saved.get('task') or 'radioml-vit'}, "
                       f"not {task.NAME}; not resuming")
+                return
+            if saved.get("spec") != spec_hash:
+                print("[FedFleet] checkpoint belongs to another model description; not resuming")
                 return
             if saved["head_only"] == head_only:
                 state = saved["state_dict"]
@@ -163,8 +177,20 @@ def main(grid: Grid, context: Context) -> None:
     # Fixed public test set, disjoint from both the sites' data and the backbone's
     # pre-training data: one consistent convergence curve whichever sites are online.
     public = task.public_test_set(cfg)
-    public = Subset(public, range(min(len(public), 4000)))
-    public_loader = DataLoader(public, batch_size=512)
+    central = public is not None
+    if central:
+        public = Subset(public, range(min(len(public), 4000)))
+        public_loader = DataLoader(public, batch_size=512)
+    else:
+        # No test set on the aggregator (a model-spec run whose dataset only the sites hold):
+        # accuracy is the sites' own test splits, weighted by size. DP and SecAgg+ turn site
+        # evaluation off, so they need a test set here.
+        if dp is not None or bool(cfg.get("secagg", False)):
+            print(f"[FedFleet] DP and SecAgg+ need a test set on the aggregator for this task "
+                  f"(~/fedfleet-data/{cfg.get('dataset')}-test.npz); not starting")
+            return
+        public_loader = None
+        print("[FedFleet] no test set on the aggregator: accuracy is measured on the sites' own test splits")
 
     if bool(cfg.get("secagg", False)):
         # Secure aggregation runs on Flower's legacy workflow (fedfleet/secagg.py). SecAgg+
@@ -185,7 +211,7 @@ def main(grid: Grid, context: Context) -> None:
               + ("equal weights (DP)" if dp else f"max weight {max_weight:g}")
               + f", clipping range {clipping_range:g}"
               + ("; site evaluation off under SecAgg+" if bool(cfg["site-eval"]) else ""))
-        recorder = CommsFedAvg(metrics_dir=metrics_dir, head_only=head_only, task=task.NAME,
+        recorder = CommsFedAvg(metrics_dir=metrics_dir, head_only=head_only, task=task.NAME, spec_hash=spec_hash,
                                round_offset=done_rounds, rates=rates, dp=dp,
                                dp_state=json.loads(saved_dp) if (saved_dp and noisy) else None)
 
@@ -206,6 +232,8 @@ def main(grid: Grid, context: Context) -> None:
         metrics_dir=metrics_dir,
         head_only=head_only,
         task=task.NAME,
+        spec_hash=spec_hash,
+        evaluated_by_sites=not central,
         round_offset=done_rounds,
         rates=rates,
         compression=compression,
@@ -217,14 +245,21 @@ def main(grid: Grid, context: Context) -> None:
         fraction_train=DP_FRACTION if dp else float(cfg["fraction-train"]),
         # Sites' own evaluation reports per-site accuracy and test-set size in clear text; under
         # DP that is side information about a site, so it is off (the public test set remains).
-        fraction_evaluate=1.0 if (bool(cfg["site-eval"]) and dp is None) else 0.0,
+        fraction_evaluate=1.0 if ((bool(cfg["site-eval"]) or not central) and dp is None) else 0.0,
         # min-nodes is also the fewest replies a round is aggregated from (see CommsFedAvg).
         min_replies=min_nodes,
         min_train_nodes=min_nodes,
         min_evaluate_nodes=min_nodes,
         min_available_nodes=min_nodes,
     )
-    def global_eval(server_round: int, arrays: ArrayRecord) -> MetricRecord:
+    def global_eval(server_round: int, arrays: ArrayRecord) -> MetricRecord | None:
+        if not central:
+            # Sites have evaluated this round already (Flower runs that first); log their result.
+            if server_round == 0:
+                return None
+            acc, loss = strategy.site_eval_result()
+            strategy.log_global(server_round, acc, loss)
+            return None if acc is None else MetricRecord({"global_acc": acc, "global_loss": loss})
         part.load_state_dict(arrays.to_torch_state_dict())
         loss, acc = evaluate(model, public_loader, pick_device())
         strategy.log_global(server_round, acc, loss)

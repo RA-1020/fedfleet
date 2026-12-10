@@ -276,3 +276,14 @@ def test_console_stop_never_during_a_run_or_a_hold(tmp_path):
     c.tick(1040)
     assert az.calls == ["deallocate"] and not c.st["started_by_controller"]
     assert events(tmp_path).count("console_stop_refused") == 2 and "console_stop" in events(tmp_path)
+
+
+def test_queued_run_waits_when_another_run_started_in_between(tmp_path):
+    c, az, w = make(tmp_path, power="running", online=3)
+    queue(tmp_path)
+    w.answer = (409, '{"detail":"run fedfleet-runs-x is in progress; FedFleet runs one at a time"}')
+    c.tick(1000)
+    assert list((tmp_path / "queue").glob("*.json")) and not list((tmp_path / "queue" / "failed").glob("*"))
+    w.answer = (202, '{"run_id":"9"}')
+    c.tick(1020)
+    assert not list((tmp_path / "queue").glob("*.json"))

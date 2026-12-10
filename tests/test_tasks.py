@@ -19,14 +19,14 @@ CFG = {"data-path": "", "public-data-path": "", "backbone-path": "", "num-classe
 def test_registry_lists_both_tasks_and_validates():
     assert DEFAULT_TASK == "radioml-vit"
     names = [d["name"] for d in describe()]
-    assert names == sorted(TASKS) and {"radioml-vit", "cifar10-cnn"} <= set(names)
+    assert names == sorted(TASKS) and {"radioml-vit", "cifar10-cnn", "model-spec"} <= set(names)
     assert task_of({}).NAME == "radioml-vit"
     assert task_of({"task": "cifar10-cnn"}).NAME == "cifar10-cnn"
     with pytest.raises(TaskError, match="unknown task"):
         get_task("mnist")
 
 
-@pytest.mark.parametrize("name", sorted(TASKS))
+@pytest.mark.parametrize("name", sorted(set(TASKS) - {"model-spec"}))   # own test: test_model_spec.py
 def test_each_task_trains_and_evaluates(name):
     t = get_task(name)
     cfg = dict(CFG, task=name)

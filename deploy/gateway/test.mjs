@@ -56,6 +56,15 @@ await req("/overview?x=1", { headers: auth });
 assert.equal(calls.at(-1).u, "http://127.0.0.1:8088/overview", "query dropped on other routes");
 assert.equal((await req("/estimate?task=%3Cscript%3E", { headers: auth })).status, 400);
 assert.equal(calls.length, n + 9);
+// model descriptions
+const H = "a".repeat(64);
+for (const [m, p] of [["GET", "/specs"], ["GET", `/specs/${H}`], ["POST", `/specs/${H}/approve`], ["POST", `/specs/${H}/reject`]])
+  assert.equal((await req(p, { method: m, headers: auth })).status, 202, `${m} ${p}`);
+assert.equal((await req("/specs", { method: "POST", headers: auth, body: "x".repeat(5000) })).status, 202, "descriptions may be larger");
+assert.equal((await req("/specs", { method: "POST", headers: auth, body: "x".repeat(13000) })).status, 413);
+assert.equal((await req("/runs", { method: "POST", headers: auth, body: "x".repeat(5000) })).status, 413, "other routes keep 2000");
+assert.equal((await req(`/specs/${H}/delete`, { method: "POST", headers: auth })).status, 404);
+assert.equal((await req("/specs/ABC", { headers: auth })).status, 404);
 // reads and writes have separate limits
 let readCalls = 0;
 env.READ_LIMITER = { limit: async () => { readCalls++; return { success: false }; } };

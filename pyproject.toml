@@ -12,6 +12,7 @@ dependencies = [
     "flwr[simulation]==1.38.0",
     "torch>=2.4",
     "numpy>=1.26",
+    "pillow>=10",                 # image-folder datasets (fedfleet/datasets.py)
 ]
 
 [project.optional-dependencies]
@@ -29,6 +30,8 @@ clientapp = "fedfleet.client_app:app"
 
 [tool.flwr.app.config]
 task = "radioml-vit"         # what to learn: a module in fedfleet/tasks/ (radioml-vit, cifar10-cnn)
+model-spec = ""             # task model-spec: the model description (canonical JSON, fedfleet/spec.py)
+dataset = ""                # task model-spec: the dataset name each site looks up in its own policy
 num-server-rounds = 10
 fraction-train = 1.0
 min-nodes = 2               # a round starts with and is aggregated from at least this many sites

@@ -168,6 +168,7 @@ class CommsFedAvg(Strategy):
     """
 
     def __init__(self, metrics_dir: str, head_only: bool, round_offset: int = 0, task: str = "radioml-vit",
+                 spec_hash: str | None = None, evaluated_by_sites: bool = False,
                  rates: dict | None = None, compression: str = "none", dp: dict | None = None,
                  dp_state: dict | None = None, min_replies: int = 1, **kwargs) -> None:
         super().__init__()
@@ -217,6 +218,8 @@ class CommsFedAvg(Strategy):
         self.metrics_file = self.dir / "rounds.jsonl"
         self.head_only = head_only
         self.task = task
+        self.spec_hash = spec_hash
+        self.evaluated_by_sites = evaluated_by_sites
         self.compression = compression
         self._sent_arrays: ArrayRecord | None = None   # what this round sent (to decode updates)
         self._row: dict = {}
@@ -239,6 +242,8 @@ class CommsFedAvg(Strategy):
         self._row = {
             "round": server_round + self.round_offset,
             "mode": "head-only" if self.head_only else "full-model", "task": self.task,
+            **({"spec": self.spec_hash} if self.spec_hash else {}),
+            **({"eval_basis": "sites"} if self.evaluated_by_sites else {}),
             "compression": self.compression,
             "nodes_online": online,
             "nodes_registered": self.max_seen,
@@ -320,6 +325,10 @@ class CommsFedAvg(Strategy):
             self._row["eval_loss"] = metrics.get("eval_loss")
         return metrics  # the row is written after the server-side evaluation (log_global)
 
+    def site_eval_result(self) -> tuple[float | None, float | None]:
+        """This round's accuracy and loss from the sites' own test splits (weighted)."""
+        return self._row.get("eval_acc"), self._row.get("eval_loss")
+
     # ---------------------------------------------------------------- global eval
     def log_global(self, server_round: int, acc: float, loss: float) -> None:
         """Record accuracy on the fixed public test set (round 0 = before training)."""
@@ -370,7 +379,7 @@ class CommsFedAvg(Strategy):
         return None if self.accountant is None else json.dumps(self.accountant.state_dict())
 
     def _checkpoint(self, server_round: int, arrays: ArrayRecord) -> None:
-        state = {"round": server_round, "head_only": self.head_only, "task": self.task,
+        state = {"round": server_round, "head_only": self.head_only, "task": self.task, "spec": self.spec_hash,
                  "state_dict": arrays.to_torch_state_dict(),
                  # The privacy ledger travels with the model it describes, so a resumed DP run
                  # keeps counting epsilon instead of restarting from zero (JSON text: plain data).
@@ -412,8 +421,10 @@ class CommsFedAvg(Strategy):
             print(f"[FedFleet]   {name}: {n} samples, setup {s['setup_seconds']} s, "
                   f"train {s['train_seconds']} s, turnaround "
                   + ("n/a" if s.get("turnaround_seconds") is None else f"{s['turnaround_seconds']} s"))
+        reasons = {e.get("node"): e.get("reason") for e in r.get("errors", [])}
         for node in r.get("nodes_missing", []):
-            print(f"[FedFleet]   no reply from node {node}")
+            why = reasons.get(node)
+            print(f"[FedFleet]   no reply from node {node}" + (f": {why}" if why else ""))
         if r.get("skipped"):
             print(f"[FedFleet]   not aggregated: {r['skipped']}; the previous global model is kept")
         if "dp" in r:

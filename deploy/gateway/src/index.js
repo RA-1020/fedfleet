@@ -19,7 +19,13 @@ const ROUTES = [
   ["GET", /^\/overview$/],
   ["GET", /^\/estimate$/],
   ["POST", /^\/operations\/site2$/],
+  ["GET", /^\/specs$/],
+  ["GET", /^\/specs\/[0-9a-f]{64}$/],
+  ["POST", /^\/specs$/],
+  ["POST", /^\/specs\/[0-9a-f]{64}\/(approve|reject)$/],
 ];
+// Largest request body per route: a model description can list up to 32 layers and 100 classes.
+const BODY_LIMIT = { "/specs": 12000 };
 // The only route that takes a query string; anything else is dropped before forwarding.
 const QUERY_ROUTES = new Set(["/estimate"]);
 const QUERY_OK = /^\?[A-Za-z0-9_=&.\-]{0,300}$/;
@@ -81,7 +87,7 @@ export default {
     if (request.method === "POST") {
       headers.set("content-type", "application/json");
       body = await request.text();
-      if (body.length > 2000) return json(413, { error: "body too large" });
+      if (body.length > (BODY_LIMIT[url.pathname] || 2000)) return json(413, { error: "body too large" });
     }
     try {
       const upstream = await env.CONTROL_API.fetch(ORIGIN + url.pathname + search, { method: request.method, headers, body });
