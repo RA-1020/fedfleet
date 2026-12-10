@@ -1,0 +1,22 @@
+# A Federation as a tenant would write it (docs/design/11.1-control-api.md). The settings match the
+# 3-site central-DP runs measured on 23 Nov 2026: z 0.2, clip 1.5, delta 1e-5, budget epsilon 120.
+apiVersion: fedfleet.io/v1alpha1
+kind: Federation
+metadata:
+  name: radioml-dp
+spec:
+  task: radioml-vit-head
+  rounds: 5
+  minSites: 3
+  sites:
+    - { name: site-0, residency: apac }
+    - { name: site-1, residency: apac }
+    - { name: site-2, residency: apac }
+  privacy:
+    secureAggregation: true
+    dp: { mode: central, noiseMultiplier: 0.2, clipNorm: 1.5, delta: 0.00001, maxEpsilon: 120 }
+  placement:
+    policy: private-first
+    allowedResidencies: [apac]
+  budget:
+    maxUSDPerMonth: 5

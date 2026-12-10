@@ -164,6 +164,19 @@ jobs:
         with:
           version: v0.33.0
           cluster_name: chart-testing
+      - name: Federation CRD (11.1 design) accepts the example and refuses the bad one
+        run: |
+          kubectl apply -f docs/design/federation-crd.yaml
+          kubectl wait --for condition=established crd/federations.fedfleet.io --timeout=60s
+          kubectl create namespace tenant-ci
+          kubectl apply --dry-run=server -n tenant-ci -f docs/design/federation-example.yaml
+          if kubectl apply --dry-run=server -n tenant-ci -f docs/design/federation-bad.yaml 2>/tmp/crd.err; then
+            echo "the bad Federation was accepted"; exit 1
+          fi
+          grep -q "local DP is not available with secure aggregation" /tmp/crd.err || { cat /tmp/crd.err; exit 1; }
+          echo "refused as designed: $(grep -o 'local DP is not available with secure aggregation' /tmp/crd.err)"
+          kubectl delete namespace tenant-ci --wait=false
+          kubectl delete crd federations.fedfleet.io
       - name: Build the image
         run: docker build -f deploy/local/Dockerfile -t fedfleet:ci .
       - name: Chart on kind, 2-round federation

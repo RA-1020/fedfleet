@@ -1,0 +1,20 @@
+# Refused at admission by the CRD's own rules: local DP together with secure aggregation
+# (FedFleet's SecAgg+ path adds central noise after unmasking; see fedfleet/server_app.py).
+apiVersion: fedfleet.io/v1alpha1
+kind: Federation
+metadata:
+  name: radioml-bad
+spec:
+  task: radioml-vit-head
+  rounds: 5
+  minSites: 3
+  sites:
+    - { name: site-0, residency: apac }
+    - { name: site-1, residency: apac }
+    - { name: site-2, residency: apac }
+  privacy:
+    secureAggregation: true
+    dp: { mode: local, noiseMultiplier: 0.05, clipNorm: 1.5 }
+  placement:
+    policy: private-first
+    allowedResidencies: [apac]
