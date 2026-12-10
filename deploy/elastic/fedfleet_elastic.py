@@ -295,8 +295,8 @@ class Controller:
                     self.event(now, "run_dispatched", run=f.stem, online=online, needed=need,
                                waited_s=round(now - e.get("queued_at", now), 1), answer=text[:200])
                     st["last_busy"] = now
-                elif code == 409 and "site(s) online" in text:
-                    pass                              # a site dropped in between: next tick
+                elif code == 409 and ("site(s) online" in text or "is in progress" in text):
+                    pass                              # a site dropped, or a run started: next tick
                 else:
                     f.replace(self.root / "queue" / "failed" / f.name)
                     self.event(now, "run_refused", run=f.stem, code=code, answer=text[:300])

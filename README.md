@@ -186,6 +186,47 @@ write one module in `fedfleet/tasks/` with the interface described in
 `fedfleet/tasks/__init__.py` and add it to `TASKS`; Flower ships the app folder to the sites
 with every run, so the sites need the data, not new code installed.
 
+## 6b. Your own model on each site's own data (task `model-spec`)
+
+No code is uploaded. A model is a **description**: JSON listing standard layers (`conv2d`,
+`maxpool2d`, `avgpool2d`, `globalavgpool2d`, `flatten`, `linear`, `layernorm`, `relu`, `gelu`,
+`tanh`, `dropout`), checked and sized by `fedfleet/spec.py` and built by FedFleet's own code
+(`fedfleet/tasks/model_spec.py`). Limits: 32 layers, 5,000,000 parameters.
+
+```json
+{"name": "xray-cnn", "input": [1, 64, 64], "classes": ["normal", "pneumonia"],
+ "layers": [{"type": "conv2d", "out": 16, "padding": 1}, {"type": "relu"}, {"type": "maxpool2d"},
+            {"type": "flatten"}, {"type": "linear", "out": 2}]}
+```
+
+1. The operator submits it (`POST /specs`) and approves it (`POST /specs/<hash>/approve`).
+2. **Each site decides for itself**, on the site, in its own policy file
+   (`~/.fedfleet-site/policy.json`, never seen or changed by the aggregator):
+   ```bash
+   python -m fedfleet.site_cli init --name hospital-a
+   python -m fedfleet.site_cli add-dataset xray /data/xray --format image-folder   # or csv, npz
+   python -m fedfleet.site_cli approve xray-cnn.json       # shows layers, size, hash; asks
+   ```
+   An approval covers one exact description: the site hashes what it receives, so any change
+   needs a new approval. A site without a policy file runs only the built-in tasks, as before.
+3. A run names the description and the dataset: `POST /runs` with `"task": "model-spec",
+   "spec_hash": ..., "dataset": "xray"`. A site that has not approved it, or has no dataset of
+   that name, refuses before opening any data; the aggregator logs the reason for that site
+   and round and aggregates the sites that agreed.
+
+Accuracy is measured on `~/fedfleet-data/<dataset>-test.npz` on the aggregator if the operator
+put one there, otherwise on the sites' own 20% test splits (weighted). DP and SecAgg+ switch
+site evaluation off, so with them the aggregator test file is required.
+
+Who can put code on the sites: only a run started on the aggregator's control port (8000),
+which the tailnet policy opens to the owner's account alone; the control API starts runs from
+the FedFleet code installed on the aggregator. Flower's `--trusted-entities` app signing is not
+used: in Flower 1.38 its signatures come only from Flower Hub, so self-hosted apps would be
+refused.
+
+FedFleet runs **one federation at a time** (two runs on the same sites slow each other and make
+every timing and cost wrong); a second request is refused, or queued with `queue_if_busy`.
+
 ## 7. TLS and site authentication
 
 The aggregator encrypts every connection with TLS, and only sites whose public key has been registered may join. The scripts switch to secure mode automatically when the files exist: the launcher when `certificates/server.pem` is present on the VM, and the site scripts when `certificates/ca.pem` and `keys/site-<i>.key` are present on the Mac.

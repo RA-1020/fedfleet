@@ -28,6 +28,7 @@ DEFAULT_TASK = "radioml-vit"
 TASKS = {
     "radioml-vit": "fedfleet.tasks.radioml_vit",
     "cifar10-cnn": "fedfleet.tasks.cifar10_cnn",
+    "model-spec": "fedfleet.tasks.model_spec",
 }
 REQUIRED = ("NAME", "TITLE", "DESCRIPTION", "DATA", "SUPPORTS_HEAD_ONLY", "num_classes",
             "build_model", "exchanged", "trainable", "site_loaders", "public_test_set")

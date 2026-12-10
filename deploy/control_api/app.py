@@ -22,6 +22,12 @@ neither the tunnel nor anyone on the VM's network can call this API without that
                              console polls this)
     GET  /estimate           time, traffic and cost of a planned run, from earlier runs of the
                              same kind (never a guess: "basis": "none" when there is no such run)
+    POST /specs              submit a model description (fedfleet/spec.py): checked, sized and
+                             stored by its hash; nothing in it is ever run as code
+    GET  /specs[/{hash}]     stored descriptions, their status, layers and canonical JSON (what a
+                             site owner downloads to review and approve on the site)
+    POST /specs/{hash}/approve|reject   the operator's decision; only approved descriptions can
+                             be used in a run, and each site still approves them itself
     POST /operations/site2   ask the elasticity controller to start or deallocate the Azure site
                              ({"action": "start"|"stop", "confirm": "site2"}); the daily VM budget
                              and "never during a run" rules are the controller's, and apply
@@ -63,6 +69,7 @@ RUN_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 sys.path.insert(0, str(DIR))
 sys.path.insert(0, str(DIR / "deploy" / "azure_function"))
 from fedfleet.cost import load_rates, run_costs  # noqa: E402
+from fedfleet.spec import SpecError, check as check_spec  # noqa: E402  (no PyTorch import)
 from fedfleet.tasks import DEFAULT_TASK, TASKS, catalog  # noqa: E402  (no PyTorch import)
 from fedfleet_report import parse_rows, summarize  # noqa: E402
 
@@ -72,6 +79,8 @@ app = FastAPI(title="FedFleet control API", version="0.2.0",
 
 AUDIT = Path(os.environ.get("FEDFLEET_AUDIT", str(HOME / "fedfleet-audit" / "audit.jsonl"))).expanduser()
 ELASTIC_DIR = Path(os.environ.get("FEDFLEET_ELASTIC_DIR", str(HOME / "fedfleet-elastic"))).expanduser()
+SPECS_DIR = Path(os.environ.get("FEDFLEET_SPECS", str(HOME / "fedfleet-specs"))).expanduser()
+HASH = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _audit(entry: dict) -> None:
@@ -214,6 +223,12 @@ class RunRequest(BaseModel):
     name: str = Field(description="new run name: lower-case letters, digits and hyphens; "
                                   "metrics go to ~/fedfleet-runs-<name>")
     task: str = Field(DEFAULT_TASK, description="what to train: a task from GET /tasks")
+    spec_hash: str = Field("", pattern=r"^([0-9a-f]{64})?$", description="task model-spec: the hash of "
+                           "an approved description from GET /specs")
+    dataset: str = Field("", pattern=r"^[A-Za-z0-9_-]{0,40}$", description="task model-spec: the dataset "
+                         "name each site looks up in its own policy file")
+    queue_if_busy: bool = Field(False, description="if another run is in progress, queue this one (the "
+                                "elasticity controller starts it when that run ends) instead of refusing")
     rounds: int = Field(5, ge=1, le=20)
     min_nodes: int = Field(3, ge=1, le=3)
     round_timeout: float = Field(600.0, ge=30.0, le=900.0)
@@ -254,10 +269,13 @@ TASK_DATA = {
                     "backbone-path": "~/fedfleet/backbone.pt"},
     "cifar10-cnn": {"data-path": "~/fedfleet-data/cifar-10-python.tar.gz",         # both
                     "public-data-path": "", "backbone-path": ""},
+    # Each site's own dataset, named by the run and looked up in the site's policy file.
+    "model-spec": {"data-path": "", "public-data-path": "", "backbone-path": ""},
 }
 # The file the aggregator itself reads for each task (its fixed test set).
 AGGREGATOR_DATA = {"radioml-vit": "fedfleet/data/radioml_public_test.pt",
-                   "cifar10-cnn": "fedfleet-data/cifar-10-python.tar.gz"}
+                   "cifar10-cnn": "fedfleet-data/cifar-10-python.tar.gz",
+                   "model-spec": None}    # optional ~/fedfleet-data/<dataset>-test.npz per dataset
 
 
 def _tasks() -> dict[str, dict]:
@@ -314,11 +332,11 @@ def _next_release_exceeds(last_dp: dict, max_epsilon: float) -> tuple[bool, floa
     return acc.would_exceed(event, max_epsilon=max_epsilon), spent
 
 
-def _done_rounds(path: Path) -> tuple[int, dict | None, bool, str]:
+def _done_rounds(path: Path) -> tuple[int, dict | None, bool, str, str | None]:
     """Highest round logged in a rounds.jsonl (0 if none; the checkpoint matches it), the
     privacy settings of that round's row (None for a run without DP), whether that round
     used secure aggregation, and its task (rows from before tasks existed: radioml-vit)."""
-    done, dp, secagg, task = 0, None, False, DEFAULT_TASK
+    done, dp, secagg, task, spec = 0, None, False, DEFAULT_TASK, None
     try:
         for line in path.read_text().splitlines():
             try:
@@ -328,9 +346,10 @@ def _done_rounds(path: Path) -> tuple[int, dict | None, bool, str]:
             if isinstance(row.get("round"), int) and row["round"] >= done:
                 done, dp, secagg = row["round"], row.get("dp"), "secagg" in row
                 task = row.get("task") or task
+                spec = row.get("spec")
     except FileNotFoundError:
         pass
-    return done, dp, secagg, task
+    return done, dp, secagg, task, spec
 
 
 def _run_config(req: RunRequest, metrics_dir: str) -> str:
@@ -351,13 +370,45 @@ def _run_config(req: RunRequest, metrics_dir: str) -> str:
         "chaos-secagg-drop": req.chaos_secagg_drop,
     }
 
-    def val(v):
+    if req.task == "model-spec":
+        stored = _load_spec(req.spec_hash)
+        cfg.update({"model-spec": stored["json"], "dataset": req.dataset, "lr": stored["spec"]["lr"]})
+
+    def val(v, key=""):
+        if key == "model-spec":
+            # A TOML literal string: Flower's run-config parser takes '...' with any character
+            # but a single quote, which canonical JSON never contains (class names cannot).
+            assert "'" not in v
+            return f"'{v}'"
         if isinstance(v, bool):
             return "true" if v else "false"
         if isinstance(v, (int, float)):
             return repr(v)
         return json.dumps(v)
-    return " ".join(f"{k}={val(v)}" for k, v in cfg.items())
+    return " ".join(f"{k}={val(v, k)}" for k, v in cfg.items())
+
+
+def _other_active_run(folder: Path) -> str | None:
+    """Name of a run started here, other than in `folder`, that Flower lists as in progress."""
+    for marker in sorted(HOME.glob("fedfleet-runs-*/active_run.json")):
+        if marker.parent == folder:
+            continue
+        try:
+            rid = json.loads(marker.read_text()).get("run_id")
+        except (OSError, json.JSONDecodeError):
+            continue
+        if rid and _run_active(str(rid)):
+            return marker.parent.name
+    return None
+
+
+def _load_spec(h: str) -> dict | None:
+    if not HASH.match(h or ""):
+        return None
+    try:
+        return json.loads((SPECS_DIR / f"{h}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
 
 
 # One run request at a time. `flwr run` takes about 20 s, and the guard against two runs on one
@@ -384,6 +435,19 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         raise HTTPException(422, "name must be 1-40 lower-case letters, digits or hyphens")
     if req.task not in TASKS or req.task not in TASK_DATA:
         raise HTTPException(422, f"unknown task {req.task!r}; known: {', '.join(sorted(TASK_DATA))}")
+    if req.task == "model-spec":
+        if not req.spec_hash or not req.dataset:
+            raise HTTPException(422, "task model-spec needs spec_hash (an approved description) and dataset")
+        stored = _load_spec(req.spec_hash)
+        if stored is None:
+            raise HTTPException(404, "no stored description with that hash (POST /specs first)")
+        if stored["status"] != "approved":
+            raise HTTPException(409, f"description {stored['spec']['name']} is {stored['status']}, not approved")
+        if (req.dp or req.secagg) and not (HOME / "fedfleet-data" / f"{req.dataset}-test.npz").is_file():
+            raise HTTPException(422, "DP and SecAgg+ turn site evaluation off, so a model-spec run with "
+                                     f"them needs a test set on the aggregator: ~/fedfleet-data/{req.dataset}-test.npz")
+    elif req.spec_hash or req.dataset:
+        raise HTTPException(422, "spec_hash and dataset are only for task model-spec")
     if req.chaos_secagg_drop and not req.secagg:
         raise HTTPException(422, "chaos_secagg_drop is a SecAgg+ drill; it needs secagg=true")
     if req.secagg and req.compression != "none":
@@ -404,10 +468,13 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     if req.resume:
         if not (metrics_dir / "latest_checkpoint.pt").is_file():
             raise HTTPException(409, f"resume needs fedfleet-runs-{req.name}/latest_checkpoint.pt on the aggregator")
-        done, last_dp, last_secagg, last_task = _done_rounds(metrics_dir / "rounds.jsonl")
+        done, last_dp, last_secagg, last_task, last_spec = _done_rounds(metrics_dir / "rounds.jsonl")
         if last_task != req.task:
             raise HTTPException(409, f"resume with the run's own task ({last_task}): a checkpoint "
                                      "holds one model and cannot continue as another")
+        if (last_spec or "") != req.spec_hash:
+            raise HTTPException(409, "resume with the run's own model description "
+                                     f"({(last_spec or 'none')[:12]})")
         if last_secagg != req.secagg:
             raise HTTPException(409, "resume with the same aggregation as the original run: "
                                      + ("it ran with secagg" if last_secagg else "it ran without secagg"))
@@ -450,25 +517,34 @@ def _start_run(req: RunRequest, request: Request) -> dict:
             raise HTTPException(409, f"fedfleet-runs-{req.name} already has {done} rounds; ask for more than that")
     elif metrics_dir.exists():
         raise HTTPException(409, f"run folder fedfleet-runs-{req.name} already exists; pick a new name")
+    # One run at a time: two runs on the same sites compete for their CPU, which slows both
+    # and makes every timing (and so every cost) wrong.
+    try:
+        busy = _other_active_run(metrics_dir)
+    except Exception:
+        raise HTTPException(503, "could not check for a run in progress (flwr ls)")
     try:
         online = _online_sites()
     except Exception:
         raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
-    if online < req.min_nodes and req.wait_for_sites:
+    if busy and not (req.queue_if_busy or req.wait_for_sites):
+        raise HTTPException(409, f"run {busy} is in progress; FedFleet runs one at a time "
+                                 "(ask with queue_if_busy to start this one after it)")
+    if busy or (online < req.min_nodes and req.wait_for_sites):
         # Hand the run to the elasticity controller (deploy/elastic): it starts the Azure site if
         # its cost guard allows, and submits this request (without wait_for_sites) once enough
-        # sites are online, or gives up after its queue timeout.
+        # sites are online and no run is in progress, or gives up after its queue timeout.
         q = ELASTIC_DIR / "queue"
         q.mkdir(parents=True, exist_ok=True)
         entry = q / f"{req.name}.json"
         if entry.exists():
             raise HTTPException(409, f"a run named {req.name} is already queued")
-        body = {**req.model_dump(), "wait_for_sites": False}
+        body = {**req.model_dump(), "wait_for_sites": False, "queue_if_busy": False}
         entry.write_text(json.dumps({"queued_at": round(time.time(), 3), "online": online,
                                      "request": body}) + "\n")
         request.state.audit["queued"] = True
         return {"queued": True, "run": f"fedfleet-runs-{req.name}", "online": online,
-                "needed": req.min_nodes, "watch": "/status (queue)"}
+                "needed": req.min_nodes, "behind": busy, "watch": "/overview"}
     if online < req.min_nodes:
         raise HTTPException(409, f"only {online} site(s) online, and this run needs {req.min_nodes}; "
                                  "start the sites first, or ask with wait_for_sites")
@@ -492,7 +568,8 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         "run_id": m.group(1), "resume": req.resume, "started": round(time.time(), 3),
         "request": req.model_dump()}) + "\n")
     request.state.audit["run_id"] = m.group(1)
-    return {"run_id": m.group(1), "run": f"fedfleet-runs-{req.name}", "task": req.task, "rounds": req.rounds,
+    return {"run_id": m.group(1), "run": f"fedfleet-runs-{req.name}", "task": req.task,
+            "spec_hash": req.spec_hash or None, "dataset": req.dataset or None, "rounds": req.rounds,
             "min_nodes": req.min_nodes, "compression": req.compression, "dp": req.dp, "dp_mode": req.dp_mode if req.dp else None,
             "dp_max_epsilon": req.dp_max_epsilon or None, "resume": req.resume, "secagg": req.secagg, "rounds_done_before": done, "watch": f"/runs/fedfleet-runs-{req.name}"}
 
@@ -596,7 +673,8 @@ def tasks() -> dict:
     for t in catalog():
         if t["name"] not in TASK_DATA:
             continue
-        out.append({**t, "aggregator_has_data": (HOME / AGGREGATOR_DATA[t["name"]]).is_file(),
+        agg = AGGREGATOR_DATA[t["name"]]
+        out.append({**t, "aggregator_has_data": None if agg is None else (HOME / agg).is_file(),
                     "site_data_path": TASK_DATA[t["name"]]["data-path"]})
     return {"tasks": out, "default": DEFAULT_TASK}
 
@@ -685,7 +763,7 @@ def stop_run(name: str, request: Request) -> dict:
 
 @app.get("/estimate", dependencies=[Depends(require_key)])
 def estimate(task: str = DEFAULT_TASK, rounds: int = 5, min_nodes: int = 3, head_only: bool = True,
-             compression: str = "none", secagg: bool = False) -> dict:
+             compression: str = "none", secagg: bool = False, spec_hash: str = "") -> dict:
     """Seconds, bytes and cost per round from earlier completed rounds with the same task, mode,
     compression, aggregation and number of replying sites, times the rounds asked for."""
     if task not in TASK_DATA:
@@ -702,6 +780,7 @@ def estimate(task: str = DEFAULT_TASK, rounds: int = 5, min_nodes: int = 3, head
             if not (isinstance(r.get("round"), int) and r["round"] >= 1 and r.get("aggregated", True)):
                 continue
             if ((r.get("task") or DEFAULT_TASK) != task or r.get("mode") != mode
+                    or (r.get("spec") or "") != (spec_hash if task == "model-spec" else "")
                     or (r.get("compression") or "none") != compression or ("secagg" in r) != secagg
                     or r.get("nodes_replied") != min_nodes or r.get("dp")):
                 continue
@@ -766,3 +845,70 @@ def site2_operation(op: SiteOperation, request: Request) -> dict:
     tmp.replace(f)
     return {"requested": op.action, "watch": "/sites (azure_site.vm_power)",
             "note": "the controller acts on its next check, within a minute"}
+
+
+# ---------------------------------------------------------------- model descriptions
+
+class SpecSubmission(BaseModel):
+    spec: dict = Field(description="a model description (fedfleet/spec.py)")
+
+
+def _spec_public(stored: dict, full: bool = False) -> dict:
+    keys = ("hash", "status", "params", "update_bytes", "submitted_at", "decided_at", "submitted_by")
+    out = {k: stored.get(k) for k in keys}
+    out.update(name=stored["spec"]["name"], input=stored["spec"]["input"], classes=stored["spec"]["classes"])
+    if full:
+        out.update(spec=stored["spec"], json=stored["json"], layers=stored["layers"])
+    return out
+
+
+@app.post("/specs", status_code=201, dependencies=[Depends(require_key)])
+def submit_spec(sub: SpecSubmission, request: Request) -> dict:
+    try:
+        info = check_spec(sub.spec)
+    except SpecError as e:
+        raise HTTPException(422, f"model description refused: {e}")
+    request.state.audit = {"action": "spec-submit", "spec": info["hash"], "name": info["spec"]["name"]}
+    existing = _load_spec(info["hash"])
+    if existing is not None:
+        return {**_spec_public(existing, full=True), "existing": True}
+    stored = {**info, "status": "submitted", "submitted_at": round(time.time(), 3),
+              "submitted_by": request.headers.get("x-fedfleet-token-id"), "decided_at": None}
+    SPECS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = SPECS_DIR / f"{info['hash']}.tmp"
+    tmp.write_text(json.dumps(stored) + "\n")
+    tmp.replace(SPECS_DIR / f"{info['hash']}.json")
+    return _spec_public(stored, full=True)
+
+
+@app.get("/specs", dependencies=[Depends(require_key)])
+def list_specs() -> dict:
+    out = []
+    for f in SPECS_DIR.glob("*.json"):
+        stored = _load_spec(f.stem)
+        if stored:
+            out.append(_spec_public(stored))
+    out.sort(key=lambda s: s.get("submitted_at") or 0, reverse=True)
+    return {"specs": out}
+
+
+@app.get("/specs/{h}", dependencies=[Depends(require_key)])
+def get_spec(h: str) -> dict:
+    stored = _load_spec(h)
+    if stored is None:
+        raise HTTPException(404, "no such description")
+    return _spec_public(stored, full=True)
+
+
+@app.post("/specs/{h}/{decision}", dependencies=[Depends(require_key)])
+def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request) -> dict:
+    request.state.audit = {"action": f"spec-{decision}", "spec": h}
+    stored = _load_spec(h)
+    if stored is None:
+        raise HTTPException(404, "no such description")
+    stored["status"] = "approved" if decision == "approve" else "rejected"
+    stored["decided_at"] = round(time.time(), 3)
+    tmp = SPECS_DIR / f"{h}.tmp"
+    tmp.write_text(json.dumps(stored) + "\n")
+    tmp.replace(SPECS_DIR / f"{h}.json")
+    return _spec_public(stored)

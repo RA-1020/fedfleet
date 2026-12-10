@@ -359,7 +359,8 @@ def test_v2_endpoints_need_the_key():
 def test_tasks_list_and_task_in_run_config():
     t = c.get("/tasks", headers=KEY).json()
     names = {x["name"]: x for x in t["tasks"]}
-    assert t["default"] == "radioml-vit" and set(names) == {"radioml-vit", "cifar10-cnn"}
+    assert t["default"] == "radioml-vit" and set(names) == {"radioml-vit", "cifar10-cnn", "model-spec"}
+    assert names["model-spec"]["aggregator_has_data"] is None
     assert names["cifar10-cnn"]["supports_head_only"] is False
     assert names["cifar10-cnn"]["aggregator_has_data"] is False        # nothing in the fake home
     cfg = api._run_config(api.RunRequest(name="img", task="cifar10-cnn"), "/tmp/m")
@@ -479,3 +480,81 @@ def test_site2_operation_rules():
     assert r.status_code == 409 and "holding" in r.json()["detail"]
     (api.ELASTIC_DIR / "command.json").unlink()
     state.unlink()
+
+
+MLP = {"name": "mlp", "input": [4], "classes": ["no", "yes"],
+       "layers": [{"type": "linear", "out": 8}, {"type": "relu"}, {"type": "linear", "out": 2}]}
+
+
+def test_specs_submit_list_decide():
+    r = c.post("/specs", json={"spec": {**MLP, "layers": [{"type": "exec", "code": "x"}]}}, headers=KEY)
+    assert r.status_code == 422 and "type must be one of" in r.json()["detail"]
+    r = c.post("/specs", json={"spec": MLP}, headers=KEY)
+    assert r.status_code == 201, r.text
+    h = r.json()["hash"]
+    assert r.json()["status"] == "submitted" and r.json()["params"] == 58 and "'" not in r.json()["json"]
+    again = c.post("/specs", json={"spec": json.loads(json.dumps(MLP))}, headers=KEY).json()
+    assert again["existing"] and again["hash"] == h
+    assert any(x["hash"] == h for x in c.get("/specs", headers=KEY).json()["specs"])
+    assert c.get(f"/specs/{h}", headers=KEY).json()["layers"][0]["params"] == 40
+    assert c.get("/specs/" + "0" * 64, headers=KEY).status_code == 404
+    assert c.get("/specs/../../etc", headers=KEY).status_code == 404
+    assert c.post(f"/specs/{h}/maybe", headers=KEY).status_code == 422
+    assert c.post(f"/specs/{h}/reject", headers=KEY).json()["status"] == "rejected"
+    assert c.post(f"/specs/{h}/approve", headers=KEY).json()["status"] == "approved"
+
+
+def test_model_spec_runs():
+    h = c.post("/specs", json={"spec": {**MLP, "name": "mlp-run"}}, headers=KEY).json()["hash"]
+    base = {"name": "spec-run", "task": "model-spec", "spec_hash": h, "dataset": "tab"}
+    assert c.post("/runs", json={**base, "spec_hash": ""}, headers=KEY).status_code == 422
+    assert c.post("/runs", json={**base, "dataset": "../x"}, headers=KEY).status_code == 422
+    assert c.post("/runs", json={"name": "x1", "spec_hash": h}, headers=KEY).status_code == 422
+    r = c.post("/runs", json=base, headers=KEY)
+    assert r.status_code == 409 and "submitted, not approved" in r.json()["detail"]
+    c.post(f"/specs/{h}/approve", headers=KEY)
+    r = c.post("/runs", json={**base, "dp": True}, headers=KEY)
+    assert r.status_code == 422 and "tab-test.npz" in r.json()["detail"]
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0, "Successfully started run 9\n", "")
+    orig = api.subprocess.run
+    api.subprocess.run = fake_run
+    try:
+        r = c.post("/runs", json=base, headers=KEY)
+        assert r.status_code == 202 and r.json()["spec_hash"] == h, r.text
+        cfg = seen["cmd"][5]
+        assert 'task="model-spec"' in cfg and 'dataset="tab"' in cfg and "head-only=false" in cfg
+        assert "model-spec='{" in cfg and '"name":"mlp-run"' in cfg
+        from flwr.common.config import parse_config_args      # Flower itself must parse it back
+        parsed = parse_config_args([cfg])
+        from fedfleet.spec import spec_hash
+        assert spec_hash(parsed["model-spec"]) == h and parsed["dataset"] == "tab"
+    finally:
+        api.subprocess.run = orig
+    folder = HOME / "fedfleet-runs-spec-run"
+    (folder / "active_run.json").unlink()
+    (folder / "latest_checkpoint.pt").write_bytes(b"x")
+    (folder / "rounds.jsonl").write_text(json.dumps({"round": 1, "task": "model-spec", "spec": "f" * 64}) + "\n")
+    r = c.post("/runs", json={**base, "rounds": 3, "resume": True}, headers=KEY)
+    assert r.status_code == 409 and "own model description" in r.json()["detail"]
+
+
+def test_one_run_at_a_time_and_queue_if_busy():
+    busy = HOME / "fedfleet-runs-busy-one"
+    busy.mkdir()
+    (busy / "active_run.json").write_text(json.dumps({"run_id": "66"}))
+    api._run_active = lambda rid: rid == "66"
+    try:
+        r = c.post("/runs", json={"name": "second"}, headers=KEY)
+        assert r.status_code == 409 and "fedfleet-runs-busy-one is in progress" in r.json()["detail"]
+        r = c.post("/runs", json={"name": "second", "queue_if_busy": True}, headers=KEY)
+        assert r.status_code == 202 and r.json()["queued"] and r.json()["behind"] == "fedfleet-runs-busy-one"
+        q = json.loads((api.ELASTIC_DIR / "queue" / "second.json").read_text())
+        assert q["request"]["queue_if_busy"] is False and q["request"]["wait_for_sites"] is False
+        (api.ELASTIC_DIR / "queue" / "second.json").unlink()
+    finally:
+        api._run_active = lambda run_id: False
+        (busy / "active_run.json").unlink()
