@@ -597,3 +597,39 @@ def test_flwr_answers_are_shared_briefly_and_cleared_on_start():
     finally:
         api._flwr_json, api.FLWR_CACHE_S = orig, ttl
         api._flwr_invalidate()
+
+
+
+def test_roles_operator_member_system(tmp_path, monkeypatch):
+    def as_user(u):
+        return {**KEY, "X-FedFleet-User": u}
+    assert c.get("/whoami", headers=as_user("a@b.c")).json() == {"user": "a@b.c", "role": "operator",
+                                                                  "mode": "single-account"}
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps({"operators": ["Op@Example.com", "service:ci.access"]}))
+    monkeypatch.setattr(api, "ROLES_FILE", roles)
+    assert c.get("/whoami", headers=as_user("op@example.com")).json()["role"] == "operator"
+    assert c.get("/whoami", headers=as_user("service:ci.access")).json()["role"] == "operator"
+    assert c.get("/whoami", headers=as_user("member@example.com")).json() == {
+        "user": "member@example.com", "role": "member", "mode": "roles"}
+    assert c.get("/whoami", headers=KEY).json()["user"] == "system"          # local service, no gateway
+    member = as_user("member@example.com")
+    for method, path, body in (("post", "/runs", {"name": "m1"}), ("post", "/runs/m1/stop", None),
+                               ("post", "/operations/site2", {"action": "start", "confirm": "site2"}),
+                               ("post", "/specs/" + "a" * 64 + "/approve", None),
+                               ("post", "/joins/aaaaaaaaaaaaaaaa/approve", None),
+                               ("post", "/sites/x1/remove", None)):
+        r = getattr(c, method)(path, json=body, headers=member)
+        assert r.status_code == 403 and "operator role" in r.json()["detail"], (path, r.text)
+    assert c.get("/overview", headers=member).status_code == 200            # members see everything
+    r = c.post("/specs", json={"spec": {**MLP, "name": "by-member"}}, headers=member)
+    assert r.status_code == 201 and r.json()["submitted_by"] == "member@example.com"
+    h = r.json()["hash"]
+    r = c.post(f"/specs/{h}/approve", headers=as_user("op@example.com"))
+    assert r.status_code == 200 and r.json()["decided_by"] == "op@example.com"
+    assert c.post(f"/specs/{h}/reject", headers=KEY).json()["decided_by"] == "system"
+    # without the origin key the header counts for nothing
+    assert c.post("/runs", json={"name": "m2"}, headers={"X-FedFleet-User": "op@example.com"}).status_code == 401
+    audit = [json.loads(x) for x in (HOME / "audit.jsonl").read_text().splitlines()]
+    assert any(e["path"] == f"/specs/{h}/approve" and e["user"] == "op@example.com" for e in audit)
+    assert audit[-1]["path"] == "/runs" and audit[-1]["status"] == 401 and audit[-1]["user"] is None

@@ -49,6 +49,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _gateway_auth import gateway_headers  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 GATEWAY = os.environ.get("GATEWAY", "https://fedfleet-gateway.fedfleet-ra.workers.dev")
 TOKEN_FILE = Path(os.environ.get("TOKEN_FILE", str(Path.home() / ".fedfleet-api-token")))
@@ -97,7 +100,7 @@ def online_sites() -> int:
 
 def post_run(body: dict) -> tuple[int, dict]:
     req = urllib.request.Request(f"{GATEWAY}/runs", data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {TOKEN_FILE.read_text().strip()}", "content-type": "application/json",
+        **gateway_headers(TOKEN_FILE), "content-type": "application/json",
         "User-Agent": "fedfleet-e6/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=150) as r:

@@ -20,3 +20,12 @@ simple = { limit = 10, period = 60 }
 name = "READ_LIMITER"
 namespace_id = "1002"
 simple = { limit = 120, period = 60 }
+
+# Cloudflare Access sign-in (src/access.js). Neither value below is confidential: the team's login domain and the Access
+# application's AUD tag, both shown when Access is enabled on this Worker. Uncomment and set them
+# to turn sign-in on; while they are unset the gateway uses the shared API_TOKEN as before.
+# During the switch-over, ALLOW_API_TOKEN = "1" lets the old token work alongside Access.
+# [vars]
+# TEAM_DOMAIN = "https://<team>.cloudflareaccess.com"
+# POLICY_AUD = "<application AUD tag>"
+# ALLOW_API_TOKEN = "1"

@@ -39,6 +39,8 @@ AGG="${AGG:-fedfleet-agg}"
 SITE="${SITE:-fedfleet-site2}"; SITE_RG="${SITE_RG:-fedfleet-rg}"; SITE_VM="${SITE_VM:-fedfleet-site2}"
 GATEWAY="${GATEWAY:-https://fedfleet-gateway.fedfleet-ra.workers.dev}"
 TOKEN_FILE="${TOKEN_FILE:-$HOME/.fedfleet-api-token}"
+# shellcheck source=scripts/_gateway_auth.sh
+source "$(dirname "$0")/_gateway_auth.sh"
 ACCOUNT="${ACCOUNT:-fedfleetruns429}"; CONTAINER="${CONTAINER:-fedfleet-runs}"
 RG="fedfleet-standby-rg"                       # fixed: `down` deletes exactly this group
 VM="${STANDBY_VM:-fedfleet-standby}"; SIZE="${STANDBY_SIZE:-Standard_B2s}"
@@ -361,7 +363,7 @@ cmd_drill() {
   [[ "$rounds" =~ ^[0-9]+$ ]] && [[ "$after" =~ ^[0-9]+$ ]] && [ "$after" -ge 1 ] && [ "$after" -lt "$rounds" ] && [ "$rounds" -le 20 ] \
     || die "--after must be at least 1 and below --rounds (at most 20)"
   check_name "$name-sb"
-  [ -r "$TOKEN_FILE" ] || die "no API token at $TOKEN_FILE"
+  local h; h=$(mktemp); gateway_headers "$h" || die "no gateway credentials"
   [ -f "$KEY_FILE" ] || die "no Tailscale key at $KEY_FILE (needed by up; see the top of this script)"
   [ "$(az group exists -n "$RG" 2>/dev/null)" = false ] || die "$RG exists already; a cold drill starts without a standby (scripts/standby.sh down)"
   mkdir -p logs
@@ -370,9 +372,10 @@ cmd_drill() {
   {
   echo "== starting fedfleet-runs-$name on the primary"
   local out
-  out=$(curl -sS -X POST "$GATEWAY/runs" -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+  out=$(curl -sS -X POST "$GATEWAY/runs" -H @"$h" \
         -H 'content-type: application/json' -H 'User-Agent: fedfleet-standby/1.0' \
         -d "{\"name\":\"$name\",\"rounds\":$rounds,\"min_nodes\":3,\"round_timeout\":120,\"auto_resume\":false}")
+  rm -f "$h"
   echo "   $out"
   [[ "$out" == *'"run_id"'* ]] || die "the run did not start"
   echo "== waiting for round $after"

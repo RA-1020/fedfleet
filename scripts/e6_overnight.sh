@@ -32,7 +32,8 @@ finish() {
 trap 'say "interrupted"; finish; exit 1' INT TERM
 
 say "checks"
-[ -f "$HOME/.fedfleet-api-token" ] || { echo "no API token"; exit 1; }
+[ -f "$HOME/.fedfleet-api-token" ] || [ -f "$HOME/.fedfleet-access-client-id" ] \
+  || { echo "no gateway credentials (API token or Access service token)"; exit 1; }
 az account show --output none || { echo "az is not logged in (az login)"; exit 1; }
 ssh -o ConnectTimeout=20 "ubuntu@$AGG" true || { echo "cannot reach $AGG"; exit 1; }
 for t in s1 b; do

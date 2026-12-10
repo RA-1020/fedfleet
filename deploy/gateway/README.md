@@ -26,3 +26,26 @@ Set-up, in order (details in the main plan doc):
 3. `npx wrangler vpc service create fedfleet-control-api --type http --tunnel-id <id> --ipv4 127.0.0.1 --http-port 8088`,
    then put the printed service id into `wrangler.toml`.
 4. `npx wrangler deploy`, then `wrangler secret put ORIGIN_KEY` (piped from the VM) and `API_TOKEN`.
+
+## Sign-in with Cloudflare Access (per person)
+
+Without Access the gateway has one shared token. With it, every person signs in as themselves
+and the control API gives them a role:
+
+1. Cloudflare dashboard > Workers & Pages > fedfleet-gateway > Settings > Domains & Routes >
+   `workers.dev` > **Enable Cloudflare Access**. Allow the team's emails (one-time PIN or GitHub
+   login). Note the **team domain** and the **AUD tag** it shows.
+2. Put them in `wrangler.toml` `[vars]` (`TEAM_DOMAIN`, `POLICY_AUD`, and `ALLOW_API_TOKEN = "1"`
+   for the switch-over), then `npx wrangler deploy`. The gateway checks the Access JWT itself
+   (`src/access.js`: RS256 against the team's keys, issuer, audience, expiry), as Cloudflare's
+   docs require, and passes the verified email to the API as `X-FedFleet-User`.
+3. For scripts: Zero Trust > Access > Service credentials > create a service token, add it to
+   the Access policy (Service Auth), and save its id and secret on the Mac as
+   `~/.fedfleet-access-client-id` and `~/.fedfleet-access-client-secret` (mode 600). The
+   scripts send them (`scripts/_gateway_auth.sh`, `_gateway_auth.py`).
+4. On the aggregator, `/etc/fedfleet/roles.json` (mode 644, owner root):
+   `{"operators": ["you@example.com", "service:<service token client id>"]}`. Everyone else
+   who can sign in is a member (sees everything, submits model descriptions, asks to join).
+5. When everything works, remove `ALLOW_API_TOKEN` and redeploy: the shared token stops working.
+
+The rate limits then count per signed-in person, not per address.

@@ -6,6 +6,15 @@ then forwards here through an outbound-only tunnel with a second, shared origin 
 neither the tunnel nor anyone on the VM's network can call this API without that key.
 
     GET  /healthz            liveness, no key needed (the tunnel's health check)
+    GET  /whoami             who the gateway says is calling, and their role
+
+Roles (FEDFLEET_ROLES, default /etc/fedfleet/roles.json, {"operators": ["person@example.com",
+"service:<Access service token id>"]}): operators start and stop runs, approve descriptions and
+joins, remove sites and power the Azure site; every other signed-in caller is a member, who can
+see everything, submit descriptions and ask to join. The caller is X-FedFleet-User, set by the
+gateway from its Cloudflare Access sign-in (or the shared token's fingerprint) and trusted only
+with the origin key; a local caller on the aggregator (watchdog, controller) sends none and is
+"system". Without a roles file every caller is an operator, as before (single-account mode).
     GET  /status             aggregator, monitoring and backup services; the latest run
     GET  /runs               every run: rounds, accuracy, resumes, dropouts, cost
     GET  /runs/{name}        one run, with per-round detail
@@ -126,6 +135,7 @@ async def audit_requests(request: Request, call_next):
             "client_ip": h.get("x-fedfleet-client-ip") if via_gateway else (request.client.host if request.client else None),
             "client_agent": (agent or "")[:200] or None,
             "token_id": h.get("x-fedfleet-token-id") if via_gateway else None,
+            "user": (h.get("x-fedfleet-user") or None) if via_gateway else None,
             "ms": round((time.time() - t0) * 1000),
         }
         entry.update(getattr(request.state, "audit", None) or {})
@@ -141,6 +151,37 @@ def require_key(x_fedfleet_origin_key: str = Header(default="")) -> None:
         raise HTTPException(503, "FEDFLEET_ORIGIN_KEY is not set on the server")
     if not hmac.compare_digest(x_fedfleet_origin_key.encode(), want.encode()):
         raise HTTPException(401, "missing or wrong origin key")
+
+
+ROLES_FILE = Path(os.environ.get("FEDFLEET_ROLES", "/etc/fedfleet/roles.json"))
+
+
+def _caller(request: Request) -> str:
+    """Who is calling: the gateway's verified identity, or "system" for a local service."""
+    return (request.headers.get("x-fedfleet-user") or "").strip()[:200] or "system"
+
+
+def _roles() -> dict | None:
+    try:
+        r = json.loads(ROLES_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def _role(user: str) -> str:
+    roles = _roles()
+    if roles is None or user == "system":
+        return "operator"           # single-account mode, or a service on the aggregator itself
+    ops = {str(x).lower() for x in roles.get("operators", [])}
+    return "operator" if user.lower() in ops else "member"
+
+
+def require_operator(request: Request, x_fedfleet_origin_key: str = Header(default="")) -> None:
+    require_key(x_fedfleet_origin_key)
+    user = _caller(request)
+    if _role(user) != "operator":
+        raise HTTPException(403, f"this needs the operator role; you are signed in as {user}")
 
 
 def _rates():
@@ -177,6 +218,13 @@ def _service_state(name: str) -> str:
 @app.get("/healthz")
 def healthz() -> dict:
     return {"ok": True}
+
+
+@app.get("/whoami", dependencies=[Depends(require_key)])
+def whoami(request: Request) -> dict:
+    user = _caller(request)
+    return {"user": user, "role": _role(user),
+            "mode": "single-account" if _roles() is None else "roles"}
 
 
 @app.get("/status", dependencies=[Depends(require_key)])
@@ -460,7 +508,7 @@ def _load_spec(h: str) -> dict | None:
 _start_lock = threading.Lock()
 
 
-@app.post("/runs", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/runs", status_code=202, dependencies=[Depends(require_operator)])
 def start_run(req: RunRequest, request: Request) -> dict:
     if not _start_lock.acquire(blocking=False):
         request.state.audit = {"run": req.name, "request": req.model_dump()}
@@ -777,7 +825,7 @@ def overview() -> dict:
             "note": "Costs are list prices before free tiers and credits."}
 
 
-@app.post("/runs/{name}/stop", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/runs/{name}/stop", status_code=202, dependencies=[Depends(require_operator)])
 def stop_run(name: str, request: Request) -> dict:
     request.state.audit = {"run": name, "action": "stop"}
     if not RUN_NAME.match(name):
@@ -865,7 +913,7 @@ class SiteOperation(BaseModel):
     confirm: str = Field(description='must be "site2": a typed confirmation, as in the console')
 
 
-@app.post("/operations/site2", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/operations/site2", status_code=202, dependencies=[Depends(require_operator)])
 def site2_operation(op: SiteOperation, request: Request) -> dict:
     """Leave a request for the elasticity controller, which owns the only Azure credential.
 
@@ -907,7 +955,8 @@ class SpecSubmission(BaseModel):
 
 
 def _spec_public(stored: dict, full: bool = False) -> dict:
-    keys = ("hash", "status", "params", "update_bytes", "submitted_at", "decided_at", "submitted_by")
+    keys = ("hash", "status", "params", "update_bytes", "submitted_at", "decided_at", "submitted_by",
+            "decided_by")
     out = {k: stored.get(k) for k in keys}
     out.update(name=stored["spec"]["name"], input=stored["spec"]["input"], classes=stored["spec"]["classes"])
     if full:
@@ -926,7 +975,7 @@ def submit_spec(sub: SpecSubmission, request: Request) -> dict:
     if existing is not None:
         return {**_spec_public(existing, full=True), "existing": True}
     stored = {**info, "status": "submitted", "submitted_at": round(time.time(), 3),
-              "submitted_by": request.headers.get("x-fedfleet-token-id"), "decided_at": None}
+              "submitted_by": _caller(request), "decided_at": None}
     SPECS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = SPECS_DIR / f"{info['hash']}.tmp"
     tmp.write_text(json.dumps(stored) + "\n")
@@ -953,7 +1002,7 @@ def get_spec(h: str) -> dict:
     return _spec_public(stored, full=True)
 
 
-@app.post("/specs/{h}/{decision}", dependencies=[Depends(require_key)])
+@app.post("/specs/{h}/{decision}", dependencies=[Depends(require_operator)])
 def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request) -> dict:
     request.state.audit = {"action": f"spec-{decision}", "spec": h}
     stored = _load_spec(h)
@@ -961,6 +1010,7 @@ def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request
         raise HTTPException(404, "no such description")
     stored["status"] = "approved" if decision == "approve" else "rejected"
     stored["decided_at"] = round(time.time(), 3)
+    stored["decided_by"] = _caller(request)
     tmp = SPECS_DIR / f"{h}.tmp"
     tmp.write_text(json.dumps(stored) + "\n")
     tmp.replace(SPECS_DIR / f"{h}.json")
@@ -1039,7 +1089,7 @@ def request_join(req: JoinRequest, request: Request) -> dict:
     entry = {"id": jid, "site": req.site, "public_key": " ".join(req.public_key.split()[:2]),
              "fingerprint": fingerprint, "residency": req.residency, "contact": req.contact,
              "status": "pending", "requested_at": round(time.time(), 3),
-             "requested_by": request.headers.get("x-fedfleet-token-id")}
+             "requested_by": _caller(request)}
     _write_json(SITES_DIR / "joins" / f"{jid}.json", entry)
     return {k: entry[k] for k in ("id", "site", "fingerprint", "residency", "status")}
 
@@ -1049,7 +1099,7 @@ def list_joins() -> dict:
     out = [j for j in (_join(f.stem) for f in (SITES_DIR / "joins").glob("*.json")) if j]
     out.sort(key=lambda j: j.get("requested_at") or 0, reverse=True)
     keep = ("id", "site", "fingerprint", "residency", "contact", "status", "requested_at",
-            "decided_at", "node_id", "tailscale")
+            "requested_by", "decided_at", "decided_by", "node_id", "tailscale")
     return {"joins": [{k: j.get(k) for k in keep} for j in out]}
 
 
@@ -1094,7 +1144,7 @@ def _deployed_commit() -> str | None:
         return None
 
 
-@app.post("/joins/{jid}/{decision}", dependencies=[Depends(require_key)])
+@app.post("/joins/{jid}/{decision}", dependencies=[Depends(require_operator)])
 def decide_join(jid: str, decision: Literal["approve", "reject"], request: Request) -> dict:
     request.state.audit = {"action": f"join-{decision}", "join": jid}
     j = _join(jid)
@@ -1104,7 +1154,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
         raise HTTPException(409, f"this request is already {j['status']}")
     request.state.audit["site"] = j["site"]
     if decision == "reject":
-        j.update(status="rejected", decided_at=round(time.time(), 3))
+        j.update(status="rejected", decided_at=round(time.time(), 3), decided_by=_caller(request))
         _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
         return {"id": jid, "site": j["site"], "status": "rejected"}
     try:
@@ -1116,7 +1166,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
     node_id = _register_site_key(j["site"], j["public_key"])
     _flwr_invalidate()
     now = round(time.time(), 3)
-    j.update(status="approved", decided_at=now, node_id=node_id, tailscale=bool(ts))
+    j.update(status="approved", decided_at=now, decided_by=_caller(request), node_id=node_id, tailscale=bool(ts))
     _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
     reg = _registry()
     reg[j["site"]] = {"site": j["site"], "node_id": node_id, "fingerprint": j["fingerprint"],
@@ -1142,7 +1192,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
     return {"id": jid, "site": j["site"], "status": "approved", "node_id": node_id, "kit": kit, "note": note}
 
 
-@app.post("/sites/{name}/remove", dependencies=[Depends(require_key)])
+@app.post("/sites/{name}/remove", dependencies=[Depends(require_operator)])
 def remove_site(name: str, request: Request) -> dict:
     request.state.audit = {"action": "site-remove", "site": name}
     reg = _registry()
