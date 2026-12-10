@@ -17,7 +17,8 @@ from pathlib import Path
 
 DATASETS = {
     "cifar10": ("https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz",
-                "cifar-10-python.tar.gz", "c58f30108f718f92721af3b95e74349a"),
+                "cifar-10-python.tar.gz",
+                "c58f30108f718f92721af3b95e74349a"),  # public MD5 from the dataset page  # pragma: allowlist secret
 }
 
 
