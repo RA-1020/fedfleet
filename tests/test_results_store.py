@@ -27,8 +27,8 @@ def test_add_verify_index(tmp_path):
 
 def test_scan():
     assert rs.problems("tailnet 100.69.230.89, private 10.42.0.1, 192.168.1.4") == []
-    assert rs.problems("source 45.64.27.195") == ["public IP address 45.64.27.195"]
-    assert rs.problems("source 45.64.27.195", allow_ip=True) == []
+    assert rs.problems("source 8.8.8.8") == ["public IP address 8.8.8.8"]
+    assert rs.problems("source 8.8.8.8", allow_ip=True) == []
     assert rs.problems("https://x.blob.core.windows.net/c?sv=2024&sig=AbCdEf0123456789%2B") == ["SAS signature"]
     assert rs.problems("Authorization: Bearer abcdefghijklmnopqrstuvwxyz") == ["bearer token"]
     assert rs.problems("flwr 1.38.0, accuracy 0.5205, 1795081591.46") == []
