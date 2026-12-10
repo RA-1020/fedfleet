@@ -104,3 +104,97 @@ it (the wait now runs outside the sandbox); and Prometheus's and Grafana's liste
 only on the live machine (now written by `install.sh`). Separately, the elasticity controller's
 record was not in the Blob backup (added). Not exercised: the steps in "After a real loss" that
 re-issue credentials and re-point the tunnel and gateway, and the k3s cluster.
+
+## Migration drill (task 13.4, 10 December 2026)
+
+The rebuild drill above builds a second aggregator but never lets it serve. This drill moved the live
+platform to it and back: the public gateway, the Cloudflare tunnel, the Blob backup and the three
+sites, with a run started on Oracle and finished on the new machine. Run step by step from the Mac
+(commands in the session notes; the building steps are `rebuild_drill.sh up`, `install` and
+`verify`, the rest is listed below). Times are UTC.
+
+**Outage probe.** For the whole drill a loop on the Mac called `GET /status` through the public
+gateway every 5-6 s (under the gateway's limit of 20 requests a minute) and logged the HTTP status.
+
+**Before.** A 3-round run `mig` through the gateway on Oracle: 3/3 replies, 0.48025 / 0.4915 /
+0.497. Its checkpoint was in Blob at 11:00:35 and the state snapshot was forced, so the new machine
+would be restored with round 3.
+
+**Build** (`rebuild_drill.sh up`, `install`, `verify mig-verify`): Standard_B2ps_v2 refused again in
+indiasouthcentral, so an x86 Standard_B2s, i.e. the platform also moved from arm64 to x86_64. VM
+151.6 s, tailnet 163.8 s, Blob downloaded 254.1 s, files copied 346.5 s, install.sh 629.0 s, 3 sites
+641.6 s, a 2-round run through the new machine's own control API done at 723.6 s (0.48025 /
+0.4915, 3/3). The public gateway still served from Oracle throughout (probe 200).
+
+**Preparation on the new machine (no outage).** `cloudflared` 2026.12.0 (amd64) from Cloudflare's
+apt repository; Oracle's unit file copied (it holds no secret: `--token-file
+/etc/cloudflared/token`); the tunnel token piped from Oracle's root-only file into the same path on
+the new machine (240 bytes, 600 root), never shown or stored on the Mac. One Blob writer at a time:
+Oracle's `fedfleet-backup` stopped, a new SAS (create and write, HTTPS only, 2 days) issued with
+`az storage container generate-sas` and piped into `~/.fedfleet-blob-sas`, the report webhook piped
+from Oracle, `fedfleet-backup` enabled on the new machine (uploads within 20 s, no errors).
+
+**Cut-over:**
+
+| UTC | Step |
+|---|---|
+| 12:56:04 | `cloudflared` stopped on Oracle |
+| 12:56:06 | the new machine's origin key piped into `wrangler secret put ORIGIN_KEY` (Success) |
+| 12:56:11 | `cloudflared` started on the new machine |
+| 12:56:18 | gateway 200, answered by the new machine (its latest run `mig-verify`) |
+
+Probe: 200 at 12:56:02, 502 at 12:56:08 and 12:56:14, 200 at 12:56:19. **Public API outage 14 s by
+the step times (probe: between 6 and 17 s).**
+
+**Run continued on the new machine.** The first resume was refused by the control API (409: one
+site online, three needed): the Mac sites, moved at about 11:13 by `verify`, had stopped answering
+after 1 h 40 min idle, as first seen on 19 November (Mac SuperNodes after sleep or long uptime). After
+restarting them against the new machine, `POST /runs {"name":"mig","rounds":6,"resume":true}`
+through the gateway resumed from the round-3 checkpoint that came from Oracle through Blob:
+
+| Round | Machine | Replies | Accuracy | Undisturbed 6-round run |
+|---|---|---|---|---|
+| 1-3 | Oracle (arm64) | 3/3 | 0.48025 / 0.4915 / 0.497 | the same |
+| 4-6 | new machine (x86_64) | 3/3 | 0.50875 / 0.51 / 0.511 | the same |
+
+The run's files reached Blob from the new machine at 13:01:07.
+
+**Failback:**
+
+| UTC | Step |
+|---|---|
+| 13:02:18 | `fedfleet-runs-mig` (6 rounds) and `fedfleet-runs-mig-verify` copied new machine -> Oracle (tar over SSH) |
+| 13:02:21 | Blob writer: `fedfleet-backup` off on the new machine, on at Oracle (Oracle's own SAS) |
+| 13:02:24 | `cloudflared` stopped on the new machine |
+| 13:02:25 | Oracle's origin key piped into the Worker (Success) |
+| 13:02:29 | `cloudflared` started on Oracle |
+| 13:02:35 | gateway 200 |
+
+Probe: 200 at 13:02:23, 502 at 13:02:29, 200 at 13:02:35. **Public API outage 11 s by the step
+times (probe: between 1 and 12 s).** Oracle uploaded `mig-verify` at 13:02:27-28. Then
+`rebuild_drill.sh back` (sites to Oracle, site 2's drop-in removed), a 2-round run `mig-back` through
+the gateway on Oracle (3/3, 0.48025 / 0.4915), `rebuild_drill.sh down` (all six resources of
+`fedfleet-rebuild-rg` deleted; the ephemeral tailnet node left with the machine) and
+`scripts/cloud_down.sh`.
+
+**Lessons for a real migration**
+
+- Restart the Mac sites against the new aggregator just before the cut-over, not when the machine
+  is built: idle Mac SuperNodes stop answering, and the control API then refuses runs.
+- The cut-over order (stop the old connector, set the Worker's origin key, start the new connector)
+  means the gateway never reaches a control API with the wrong key; the outage is the time those
+  three steps take.
+- Only one machine writes to the Blob container at a time: stop the old backup before starting the
+  new one.
+
+**Deviations from "After a real loss" above, and why.** The tunnel token was copied from the old
+machine instead of issued from the Cloudflare dashboard, because the old machine was there and the
+dashboard asks for a payment card. Two SASs were issued for this drill (one was discarded unused when
+a step failed in zsh before it was stored); both are create-and-write only and expire on 12 December
+2026; the storage key was not rotated. The new machine's origin key was not kept: the Worker holds
+Oracle's key again.
+
+**Not covered:** k3s (the cluster was rebuilt from its own backups in the 2.8 drill, `deploy/k8s/REBUILD.md`)
+and the elasticity controller (it would need a new service principal; it stayed off on the new
+machine). The audit entries written by the new machine's control API (`~/fedfleet-audit/audit.jsonl`
+there) were not merged into Oracle's log; they went with the machine.
