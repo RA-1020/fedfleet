@@ -1,4 +1,4 @@
-# FedFleet control API (WBS 11.1, minimal)
+# FedFleet control API (WBS 11.1, v2)
 
 A small FastAPI service on the Oracle aggregator VM, bound to `127.0.0.1:8088` only. The
 public entry point is the Cloudflare Worker gateway, which checks the caller's token and rate
@@ -11,10 +11,18 @@ opened on the VM.
 | GET | `/status` | state of the aggregator, exporter, backup, Prometheus and Grafana; latest run and round |
 | GET | `/runs` | every run: rounds, final accuracy, resumes, dropouts, bytes, cost (list prices) |
 | GET | `/runs/{name}` | one run with per-round detail |
-| POST | `/runs` | start or resume a run: `{"name", "rounds" 1-20, "min_nodes" 1-3, "round_timeout" 30-900, "head_only", "compression" none/int8/topk/topk-int8, "topk_ratio" (0,1], "error_feedback", "seed" -1 or 0-1000000, "dp", "dp_mode" central/local, "dp_noise_multiplier", "dp_clip_norm", "dp_delta", "dp_max_epsilon", "secagg", "wait_for_sites", "auto_resume", "resume"}`; the field descriptions are in `RunRequest` (`app.py`) |
+| POST | `/runs` | start or resume a run: `{"name", "task" (from `/tasks`; default radioml-vit), "rounds" 1-20, "min_nodes" 1-3, "round_timeout" 30-900, "head_only", "compression" none/int8/topk/topk-int8, "topk_ratio" (0,1], "error_feedback", "seed" -1 or 0-1000000, "dp", "dp_mode" central/local, "dp_noise_multiplier", "dp_clip_norm", "dp_delta", "dp_max_epsilon", "secagg", "wait_for_sites", "auto_resume", "resume"}`; the field descriptions are in `RunRequest` (`app.py`) |
+| POST | `/runs/{name}/stop` | stop a run started here (`flwr stop`), or take a queued one out of the queue; the checkpoint stays, so it can be resumed. The watchdog never resumes a stopped run |
+| GET | `/tasks` | the task plug-ins (`fedfleet/tasks/`), read without importing PyTorch, and whether the aggregator has each task's data |
+| GET | `/sites` | the sites the aggregator knows (`flwr supernode ls`: id, online or offline, since when), the Azure site's power, minutes and budget, and the elasticity controller's last 5 events |
+| GET | `/overview` | `/status`, `/sites` and every run with its live state (queued, running, finished, stoppable) in one call: what the console polls |
+| GET | `/estimate` | `?task&rounds&min_nodes&head_only&compression&secagg`: median seconds, bytes and cost per round from earlier rounds of exactly that kind (DP runs excluded), times the rounds; `"basis": "none"` when there is no such round, never a guess |
+| POST | `/operations/site2` | `{"action": "start"\|"stop", "confirm": "site2"}`: leaves `~/fedfleet-elastic/command.json` for the elasticity controller, the only holder of the Azure credential. It starts the VM only under the daily budget, as its own (so it is deallocated after its idle time), and never deallocates during a run or while a person holds the VM |
 
 `POST /runs` calls `flwr run ~/fedfleet fedfleet-vm` on the VM with fixed data, backbone and
-rate-card paths; only the fields above can be set. Metrics go to `~/fedfleet-runs-<name>`, so
+rate-card paths for the chosen task (`TASK_DATA` in `app.py`; CIFAR-10 is read from
+`~/fedfleet-data/cifar-10-python.tar.gz` on every site and the aggregator, see
+`scripts/fetch_dataset.py`); resuming a run under another task is refused; only the fields above can be set. Metrics go to `~/fedfleet-runs-<name>`, so
 Grafana and the Blob backup pick the run up like any other. A name that already exists is
 refused. The sites must already be running (`scripts/cloud_up.sh` on the Mac).
 

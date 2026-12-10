@@ -54,6 +54,29 @@ def task_of(cfg) -> ModuleType:
     return get_task(str(cfg.get("task", DEFAULT_TASK) or DEFAULT_TASK))
 
 
+def catalog() -> list[dict]:
+    """The same as describe(), read from the task files without importing them (no PyTorch):
+    for the control API, which lists tasks but never trains. Only literal constants count."""
+    import ast
+    from pathlib import Path
+    here = Path(__file__).resolve().parent
+    keys = ("NAME", "TITLE", "DESCRIPTION", "DATA", "SUPPORTS_HEAD_ONLY")
+    out = []
+    for name in sorted(TASKS):
+        tree = ast.parse((here / (TASKS[name].rsplit(".", 1)[1] + ".py")).read_text())
+        found = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                    and isinstance(node.targets[0], ast.Name) and node.targets[0].id in keys:
+                found[node.targets[0].id] = ast.literal_eval(node.value)
+        missing = [k for k in keys if k not in found]
+        if missing or found["NAME"] != name:
+            raise TaskError(f"task file for {name!r}: missing or non-literal {missing or ['NAME']}")
+        out.append({"name": found["NAME"], "title": found["TITLE"], "description": found["DESCRIPTION"],
+                    "data": found["DATA"], "supports_head_only": bool(found["SUPPORTS_HEAD_ONLY"])})
+    return out
+
+
 def describe() -> list[dict]:
     """Name, title, description, data and head-only support of every task (for the API)."""
     out = []

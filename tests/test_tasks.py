@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from fedfleet.task import evaluate, train
-from fedfleet.tasks import DEFAULT_TASK, TASKS, TaskError, describe, get_task, task_of
+from fedfleet.tasks import DEFAULT_TASK, TASKS, TaskError, catalog, describe, get_task, task_of
 
 CFG = {"data-path": "", "public-data-path": "", "backbone-path": "", "num-classes": 11,
        "dirichlet-alpha": 0.5, "batch-size": 32}
@@ -92,3 +92,7 @@ def test_cifar_reads_the_official_archive_layout(tmp_path):
         pass
     with pytest.raises(FileNotFoundError):
         cifar10_cnn.public_test_set({"data-path": str(bad)})
+
+
+def test_catalog_matches_imported_tasks_without_importing_them():
+    assert catalog() == describe()

@@ -40,4 +40,26 @@ assert.equal((await req("/status", { headers: auth })).status, 429);
 allow = true;
 env.CONTROL_API.fetch = async () => { throw new Error("tunnel down"); };
 assert.equal((await req("/status", { headers: auth })).status, 502);
-console.log("ok gateway: routes, token, origin key, body limit, rate limit, tunnel failure");
+// v2 routes
+env.CONTROL_API.fetch = async (u, init) => { calls.push({ u, init }); return new Response("{}", { status: 202 }); };
+const n = calls.length;
+for (const p of ["/tasks", "/sites", "/overview", "/estimate"]) assert.equal((await req(p, { headers: auth })).status, 202, p);
+assert.equal((await req("/runs/demo-1/stop", { method: "POST", headers: auth })).status, 202);
+assert.equal((await req("/operations/site2", { method: "POST", headers: auth, body: '{"action":"start","confirm":"site2"}' })).status, 202);
+await req("/runs/demo-1/stop", { headers: auth });   // a GET is only a run lookup (the API answers 404)
+assert.equal(calls.at(-1).init.method, "GET", "a GET never becomes a stop");
+assert.equal((await req("/runs/a/b/stop", { method: "POST", headers: auth })).status, 404);
+assert.equal((await req("/operations/site1", { method: "POST", headers: auth })).status, 404);
+await req("/estimate?task=cifar10-cnn&rounds=5", { headers: auth });
+assert.equal(calls.at(-1).u, "http://127.0.0.1:8088/estimate?task=cifar10-cnn&rounds=5");
+await req("/overview?x=1", { headers: auth });
+assert.equal(calls.at(-1).u, "http://127.0.0.1:8088/overview", "query dropped on other routes");
+assert.equal((await req("/estimate?task=%3Cscript%3E", { headers: auth })).status, 400);
+assert.equal(calls.length, n + 9);
+// reads and writes have separate limits
+let readCalls = 0;
+env.READ_LIMITER = { limit: async () => { readCalls++; return { success: false }; } };
+assert.equal((await req("/overview", { headers: auth })).status, 429);
+assert.equal((await req("/runs/demo-1/stop", { method: "POST", headers: auth })).status, 202, "write limit is separate");
+assert.equal(readCalls, 1);
+console.log("ok gateway: routes, token, origin key, body limit, rate limit, tunnel failure, v2 routes, query, read/write limits");

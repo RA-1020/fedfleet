@@ -1,4 +1,4 @@
-"""FedFleet control API (minimal Layer 1 version of WBS 11.1).
+"""FedFleet control API (WBS 11.1): what the console and the CLI scripts use.
 
 Runs on the Oracle aggregator VM, bound to 127.0.0.1 only. The public way in is the
 Cloudflare Worker gateway (deploy/gateway/), which checks the caller's token and rate limit,
@@ -12,6 +12,19 @@ neither the tunnel nor anyone on the VM's network can call this API without that
     POST /runs               start a federation run with allow-listed settings, or resume one
                              ("resume": true: continue an existing folder from its checkpoint,
                              e.g. one restored from the Blob backup by scripts/restore_run.sh)
+    POST /runs/{name}/stop   stop a run started here (flwr stop), or take it out of the queue;
+                             its checkpoint stays, so it can be resumed later
+    GET  /tasks              what a run can train (fedfleet/tasks/), and whether the aggregator
+                             has each task's data
+    GET  /sites              the sites the aggregator knows, online or not, and the Azure site's
+                             power state as the elasticity controller last saw it
+    GET  /overview           /status, /sites and every run with its live state, in one call (the
+                             console polls this)
+    GET  /estimate           time, traffic and cost of a planned run, from earlier runs of the
+                             same kind (never a guess: "basis": "none" when there is no such run)
+    POST /operations/site2   ask the elasticity controller to start or deallocate the Azure site
+                             ({"action": "start"|"stop", "confirm": "site2"}); the daily VM budget
+                             and "never during a run" rules are the controller's, and apply
 
 Settings come from the environment (systemd EnvironmentFile, mode 600):
     FEDFLEET_ORIGIN_KEY   required; the gateway sends it as X-FedFleet-Origin-Key
@@ -50,10 +63,12 @@ RUN_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 sys.path.insert(0, str(DIR))
 sys.path.insert(0, str(DIR / "deploy" / "azure_function"))
 from fedfleet.cost import load_rates, run_costs  # noqa: E402
+from fedfleet.tasks import DEFAULT_TASK, TASKS, catalog  # noqa: E402  (no PyTorch import)
 from fedfleet_report import parse_rows, summarize  # noqa: E402
 
-app = FastAPI(title="FedFleet control API", version="0.1.0",
-              description="Status, runs and cost of the FedFleet federation; starts runs.")
+app = FastAPI(title="FedFleet control API", version="0.2.0",
+              description="Status, sites, tasks, runs and cost of the FedFleet federation; starts and "
+                          "stops runs.")
 
 AUDIT = Path(os.environ.get("FEDFLEET_AUDIT", str(HOME / "fedfleet-audit" / "audit.jsonl"))).expanduser()
 ELASTIC_DIR = Path(os.environ.get("FEDFLEET_ELASTIC_DIR", str(HOME / "fedfleet-elastic"))).expanduser()
@@ -198,6 +213,7 @@ def run(name: str) -> dict:
 class RunRequest(BaseModel):
     name: str = Field(description="new run name: lower-case letters, digits and hyphens; "
                                   "metrics go to ~/fedfleet-runs-<name>")
+    task: str = Field(DEFAULT_TASK, description="what to train: a task from GET /tasks")
     rounds: int = Field(5, ge=1, le=20)
     min_nodes: int = Field(3, ge=1, le=3)
     round_timeout: float = Field(600.0, ge=30.0, le=900.0)
@@ -229,6 +245,28 @@ class RunRequest(BaseModel):
 
 
 ACTIVE = ("pending", "starting", "running")
+
+# Where each task's data is, as run config. "~" is each machine's own home: data-path is read on
+# every site (and on the aggregator for a task whose public test set comes from the same file).
+TASK_DATA = {
+    "radioml-vit": {"data-path": "~/fedfleet/data/RML2016.10a_dict.pkl",            # each site
+                    "public-data-path": "~/fedfleet/data/radioml_public_test.pt",  # aggregator
+                    "backbone-path": "~/fedfleet/backbone.pt"},
+    "cifar10-cnn": {"data-path": "~/fedfleet-data/cifar-10-python.tar.gz",         # both
+                    "public-data-path": "", "backbone-path": ""},
+}
+# The file the aggregator itself reads for each task (its fixed test set).
+AGGREGATOR_DATA = {"radioml-vit": "fedfleet/data/radioml_public_test.pt",
+                   "cifar10-cnn": "fedfleet-data/cifar-10-python.tar.gz"}
+
+
+def _tasks() -> dict[str, dict]:
+    return {t["name"]: t for t in catalog()}
+
+
+def _effective_head_only(req) -> bool:
+    """Head-only only for a task that has a frozen part; any other task exchanges everything."""
+    return bool(req.head_only) and bool(_tasks()[req.task]["supports_head_only"])
 
 
 def _flwr_json(*args: str) -> dict:
@@ -276,11 +314,11 @@ def _next_release_exceeds(last_dp: dict, max_epsilon: float) -> tuple[bool, floa
     return acc.would_exceed(event, max_epsilon=max_epsilon), spent
 
 
-def _done_rounds(path: Path) -> tuple[int, dict | None, bool]:
+def _done_rounds(path: Path) -> tuple[int, dict | None, bool, str]:
     """Highest round logged in a rounds.jsonl (0 if none; the checkpoint matches it), the
-    privacy settings of that round's row (None for a run without DP) and whether that round
-    used secure aggregation."""
-    done, dp, secagg = 0, None, False
+    privacy settings of that round's row (None for a run without DP), whether that round
+    used secure aggregation, and its task (rows from before tasks existed: radioml-vit)."""
+    done, dp, secagg, task = 0, None, False, DEFAULT_TASK
     try:
         for line in path.read_text().splitlines():
             try:
@@ -289,18 +327,19 @@ def _done_rounds(path: Path) -> tuple[int, dict | None, bool]:
                 continue
             if isinstance(row.get("round"), int) and row["round"] >= done:
                 done, dp, secagg = row["round"], row.get("dp"), "secagg" in row
+                task = row.get("task") or task
     except FileNotFoundError:
         pass
-    return done, dp, secagg
+    return done, dp, secagg, task
 
 
 def _run_config(req: RunRequest, metrics_dir: str) -> str:
+    head_only = _effective_head_only(req)
     cfg = {
+        "task": req.task,
         "num-server-rounds": req.rounds, "min-nodes": req.min_nodes, "round-timeout": req.round_timeout,
-        "head-only": req.head_only, "site-eval": False, "lr": 0.001 if req.head_only else 0.0005,
-        "data-path": "~/fedfleet/data/RML2016.10a_dict.pkl",            # read on each site
-        "public-data-path": "~/fedfleet/data/radioml_public_test.pt",  # read on the aggregator
-        "backbone-path": "~/fedfleet/backbone.pt",
+        "head-only": head_only, "site-eval": False, "lr": 0.001 if head_only else 0.0005,
+        **TASK_DATA[req.task],
         "metrics-dir": metrics_dir,
         "rates-path": str(DIR / "deploy" / "rates.toml"),
         "compression": req.compression, "topk-ratio": req.topk_ratio,
@@ -343,6 +382,8 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     request.state.audit = {"run": req.name, "request": req.model_dump()}
     if not RUN_NAME.match(req.name):
         raise HTTPException(422, "name must be 1-40 lower-case letters, digits or hyphens")
+    if req.task not in TASKS or req.task not in TASK_DATA:
+        raise HTTPException(422, f"unknown task {req.task!r}; known: {', '.join(sorted(TASK_DATA))}")
     if req.chaos_secagg_drop and not req.secagg:
         raise HTTPException(422, "chaos_secagg_drop is a SecAgg+ drill; it needs secagg=true")
     if req.secagg and req.compression != "none":
@@ -363,7 +404,10 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     if req.resume:
         if not (metrics_dir / "latest_checkpoint.pt").is_file():
             raise HTTPException(409, f"resume needs fedfleet-runs-{req.name}/latest_checkpoint.pt on the aggregator")
-        done, last_dp, last_secagg = _done_rounds(metrics_dir / "rounds.jsonl")
+        done, last_dp, last_secagg, last_task = _done_rounds(metrics_dir / "rounds.jsonl")
+        if last_task != req.task:
+            raise HTTPException(409, f"resume with the run's own task ({last_task}): a checkpoint "
+                                     "holds one model and cannot continue as another")
         if last_secagg != req.secagg:
             raise HTTPException(409, "resume with the same aggregation as the original run: "
                                      + ("it ran with secagg" if last_secagg else "it ran without secagg"))
@@ -448,6 +492,277 @@ def _start_run(req: RunRequest, request: Request) -> dict:
         "run_id": m.group(1), "resume": req.resume, "started": round(time.time(), 3),
         "request": req.model_dump()}) + "\n")
     request.state.audit["run_id"] = m.group(1)
-    return {"run_id": m.group(1), "run": f"fedfleet-runs-{req.name}", "rounds": req.rounds,
+    return {"run_id": m.group(1), "run": f"fedfleet-runs-{req.name}", "task": req.task, "rounds": req.rounds,
             "min_nodes": req.min_nodes, "compression": req.compression, "dp": req.dp, "dp_mode": req.dp_mode if req.dp else None,
             "dp_max_epsilon": req.dp_max_epsilon or None, "resume": req.resume, "secagg": req.secagg, "rounds_done_before": done, "watch": f"/runs/fedfleet-runs-{req.name}"}
+
+
+# ---------------------------------------------------------------- v2: console endpoints
+
+def _flwr_runs() -> dict[str, dict]:
+    """Every run Flower knows: run id -> {status, details, elapsed}."""
+    out = {}
+    for r in _flwr_json("ls").get("runs", []):
+        out[str(r.get("run-id"))] = {"status": r.get("status"), "details": r.get("status-details"),
+                                     "elapsed": r.get("elapsed")}
+    return out
+
+
+def _flwr_nodes() -> list[dict]:
+    return _flwr_json("supernode", "ls").get("nodes", [])
+
+
+def _queued() -> dict[str, dict]:
+    out = {}
+    for f in sorted((ELASTIC_DIR / "queue").glob("*.json")):
+        try:
+            out[f"fedfleet-runs-{f.stem}"] = json.loads(f.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+    return out
+
+
+def _elastic_state() -> dict | None:
+    try:
+        return json.loads((ELASTIC_DIR / "state.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _last_settings(path: Path) -> dict:
+    """Task and settings of a run's latest round, for the console's run list."""
+    last = {}
+    try:
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row.get("round"), int) and row["round"] >= 1:
+                last = row
+    except OSError:
+        pass
+    dp = last.get("dp") or None
+    return {"task": last.get("task") or DEFAULT_TASK, "mode": last.get("mode"),
+            "compression": last.get("compression"), "secagg": "secagg" in last,
+            "dp_mode": (dp or {}).get("mode") or ("central" if dp else None),
+            "epsilon": (dp or {}).get("epsilon")}
+
+
+def _run_state(folder: Path, flwr_runs: dict | None) -> dict:
+    """Live state of one run folder: queued, or the state Flower gives its latest run id."""
+    marker = folder / "active_run.json"
+    if not marker.is_file():
+        return {"state": "finished", "run_id": None, "stoppable": False}
+    try:
+        info = json.loads(marker.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"state": "unknown", "run_id": None, "stoppable": False}
+    rid = str(info.get("run_id") or "")
+    if flwr_runs is None:
+        return {"state": "unknown", "run_id": rid, "stoppable": False}
+    st = flwr_runs.get(rid) or {}
+    status = st.get("status") or "unknown"
+    active = status.split(":")[0] in ACTIVE
+    req = info.get("request") or {}
+    return {"state": status, "run_id": rid, "details": st.get("details") or None,
+            "stoppable": active, "target_rounds": req.get("rounds"),
+            "requested_task": req.get("task") or DEFAULT_TASK, "started": info.get("started")}
+
+
+def _all_runs(flwr_runs: dict | None) -> list[dict]:
+    out = []
+    for name, path in _run_files().items():
+        item = {**_summary(name, path), **_last_settings(path)}
+        item.update(_run_state(path.parent, flwr_runs) if path.parent.parent == HOME else
+                    {"state": "finished", "run_id": None, "stoppable": False})
+        if not item.get("rounds") and item.get("requested_task"):
+            item["task"] = item["requested_task"]       # no round logged yet: the task asked for
+        item.pop("requested_task", None)
+        out.append(item)
+    for name, e in _queued().items():
+        req = e.get("request") or {}
+        out.append({"run": name, "state": "queued", "stoppable": True, "rounds": 0,
+                    "task": req.get("task") or DEFAULT_TASK, "target_rounds": req.get("rounds"),
+                    "queued_at": e.get("queued_at"), "needed": req.get("min_nodes"),
+                    "last_timestamp": e.get("queued_at")})
+    out.sort(key=lambda r: r.get("last_timestamp") or 0, reverse=True)
+    return out
+
+
+@app.get("/tasks", dependencies=[Depends(require_key)])
+def tasks() -> dict:
+    out = []
+    for t in catalog():
+        if t["name"] not in TASK_DATA:
+            continue
+        out.append({**t, "aggregator_has_data": (HOME / AGGREGATOR_DATA[t["name"]]).is_file(),
+                    "site_data_path": TASK_DATA[t["name"]]["data-path"]})
+    return {"tasks": out, "default": DEFAULT_TASK}
+
+
+@app.get("/sites", dependencies=[Depends(require_key)])
+def sites() -> dict:
+    try:
+        nodes = _flwr_nodes()
+    except Exception:
+        raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
+    keep = ("node-id", "status", "created-at", "online-at", "online-elapsed", "offline-at")
+    listed = [{k.replace("-", "_"): n.get(k) for k in keep} for n in nodes]
+    st = _elastic_state() or {}
+    return {"sites": listed, "online": sum(1 for n in listed if n["status"] == "online"),
+            "azure_site": {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person",
+                                                  "vm_minutes_today", "budget_minutes_per_day",
+                                                  "vm_cost_today", "site_not_joined")} if st else None,
+            "azure_events": _recent_events(5)}
+
+
+def _recent_events(n: int) -> list[dict]:
+    """The controller's last n events (scale out/in, console requests and refusals)."""
+    try:
+        lines = (ELASTIC_DIR / "events.jsonl").read_text(errors="replace").splitlines()[-n:]
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+@app.get("/overview", dependencies=[Depends(require_key)])
+def overview() -> dict:
+    try:
+        flwr_runs = _flwr_runs()
+    except Exception:
+        flwr_runs = None
+    try:
+        site_info = sites()
+    except HTTPException:
+        site_info = {"sites": None, "online": None, "azure_site": None}
+    return {"time": round(time.time(), 3), "status": status(), "sites": site_info,
+            "runs": _all_runs(flwr_runs), "aggregator_reachable": flwr_runs is not None,
+            "note": "Costs are list prices before free tiers and credits."}
+
+
+@app.post("/runs/{name}/stop", status_code=202, dependencies=[Depends(require_key)])
+def stop_run(name: str, request: Request) -> dict:
+    request.state.audit = {"run": name, "action": "stop"}
+    if not RUN_NAME.match(name):
+        raise HTTPException(422, "name must be 1-40 lower-case letters, digits or hyphens")
+    q = ELASTIC_DIR / "queue" / f"{name}.json"
+    if q.is_file():
+        q.unlink()
+        return {"run": f"fedfleet-runs-{name}", "stopped": "dequeued"}
+    marker = HOME / f"fedfleet-runs-{name}" / "active_run.json"
+    if not marker.is_file():
+        raise HTTPException(404, f"no run named {name} was started through this API")
+    try:
+        rid = str(json.loads(marker.read_text()).get("run_id") or "")
+    except (OSError, json.JSONDecodeError):
+        raise HTTPException(500, "the run's active_run.json is unreadable")
+    try:
+        if not (rid and _run_active(rid)):
+            raise HTTPException(409, f"run {rid or '?'} is not in progress")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "could not check the run's state (flwr ls)")
+    cmd = [str(DIR / ".venv" / "bin" / "flwr"), "stop", rid, CONNECTION]
+    try:
+        r = subprocess.run(cmd, cwd=HOME, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "flwr stop did not return within 30 s")
+    if r.returncode != 0:
+        tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-3:])
+        raise HTTPException(502, f"flwr stop failed (exit {r.returncode}): {tail}")
+    request.state.audit["run_id"] = rid
+    return {"run": f"fedfleet-runs-{name}", "run_id": rid, "stopped": True,
+            "note": "the checkpoint of the last finished round stays; resume continues from it"}
+
+
+@app.get("/estimate", dependencies=[Depends(require_key)])
+def estimate(task: str = DEFAULT_TASK, rounds: int = 5, min_nodes: int = 3, head_only: bool = True,
+             compression: str = "none", secagg: bool = False) -> dict:
+    """Seconds, bytes and cost per round from earlier completed rounds with the same task, mode,
+    compression, aggregation and number of replying sites, times the rounds asked for."""
+    if task not in TASK_DATA:
+        raise HTTPException(422, f"unknown task {task!r}")
+    if not 1 <= rounds <= 20 or not 1 <= min_nodes <= 3:
+        raise HTTPException(422, "rounds must be 1-20 and min_nodes 1-3")
+    mode = "head-only" if (head_only and _tasks()[task]["supports_head_only"]) else "full-model"
+    rates = _rates()
+    secs, up, cost, runs_used = [], [], [], set()
+    for name, path in _run_files().items():
+        rows, _ = parse_rows(path.read_text(errors="replace"))
+        costed = {id(r): c for r, c in run_costs(rows, rates)} if rates else {}
+        for r in rows:
+            if not (isinstance(r.get("round"), int) and r["round"] >= 1 and r.get("aggregated", True)):
+                continue
+            if ((r.get("task") or DEFAULT_TASK) != task or r.get("mode") != mode
+                    or (r.get("compression") or "none") != compression or ("secagg" in r) != secagg
+                    or r.get("nodes_replied") != min_nodes or r.get("dp")):
+                continue
+            c = r["cost"] if isinstance(r.get("cost"), dict) else costed.get(id(r))
+            if not c or not c.get("wall_seconds"):
+                continue
+            secs.append(float(c["wall_seconds"]))
+            up.append(int(r.get("bytes_up", 0)))
+            cost.append((float(c.get("provider_usd", 0)), float(c.get("customer_usd", 0)),
+                         float(c.get("total_usd", 0))))
+            runs_used.add(name)
+    if not secs:
+        return {"basis": "none", "task": task, "mode": mode, "rounds": rounds,
+                "message": "no earlier round of this kind; run one to get an estimate"}
+
+    def med(xs):
+        xs = sorted(xs)
+        return xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
+    per = {"seconds": med(secs), "bytes_up": med(up), "provider_usd": med([c[0] for c in cost]),
+           "customer_usd": med([c[1] for c in cost]), "total_usd": med([c[2] for c in cost])}
+    return {"basis": "median of earlier rounds", "samples": len(secs), "from_runs": sorted(runs_used),
+            "task": task, "mode": mode, "rounds": rounds, "per_round": per,
+            "total": {k: v * rounds for k, v in per.items()},
+            "note": "Excludes DP runs and start-up time; list prices before free tiers and credits."}
+
+
+class SiteOperation(BaseModel):
+    action: Literal["start", "stop"]
+    confirm: str = Field(description='must be "site2": a typed confirmation, as in the console')
+
+
+@app.post("/operations/site2", status_code=202, dependencies=[Depends(require_key)])
+def site2_operation(op: SiteOperation, request: Request) -> dict:
+    """Leave a request for the elasticity controller, which owns the only Azure credential.
+
+    start: the controller starts the VM if today's minutes are under its budget, then treats it
+    as its own, so it is deallocated again after its idle time once no run needs it.
+    stop:  the controller deallocates the VM, but never while a run is in progress and never a
+    VM a person is holding (scripts/cloud_up.sh)."""
+    request.state.audit = {"action": f"site2-{op.action}"}
+    if op.confirm != "site2":
+        raise HTTPException(422, 'type "site2" in confirm to power the Azure site on or off')
+    st = _elastic_state()
+    if st is None:
+        raise HTTPException(503, "the elasticity controller has not written its state; is it running?")
+    if op.action == "start" and st.get("vm_power") in ("running", "starting"):
+        raise HTTPException(409, f"the Azure site is already {st.get('vm_power')}")
+    if op.action == "stop" and st.get("vm_power") in ("deallocated", "deallocating", "stopped"):
+        raise HTTPException(409, f"the Azure site is already {st.get('vm_power')}")
+    if op.action == "start":
+        spent = float(st.get("vm_minutes_today") or 0)
+        budget = float(st.get("budget_minutes_per_day") or 0)
+        if spent >= budget:
+            raise HTTPException(409, f"today's Azure budget is used: {spent:.0f} of {budget:.0f} VM minutes")
+    if op.action == "stop" and st.get("held_by_person"):
+        raise HTTPException(409, "a person is holding the Azure site (scripts/cloud_up.sh); "
+                                 "release it with scripts/cloud_down.sh")
+    ELASTIC_DIR.mkdir(parents=True, exist_ok=True)
+    f = ELASTIC_DIR / "command.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"action": op.action, "at": round(time.time(), 3)}) + "\n")
+    tmp.replace(f)
+    return {"requested": op.action, "watch": "/sites (azure_site.vm_power)",
+            "note": "the controller acts on its next check, within a minute"}
