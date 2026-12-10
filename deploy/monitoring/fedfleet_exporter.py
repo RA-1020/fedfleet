@@ -30,6 +30,14 @@ from fedfleet.cost import load_rates, round_cost  # noqa: E402
 DEFAULT_GLOBS = ["~/fedfleet-runs*/rounds.jsonl", "~/fedfleet-runs*/*/rounds.jsonl"]
 
 
+
+def site_label(s: dict) -> str:
+    """A site's label: its partition number; a site that joined with its own data has none, so
+    its Flower node id ("node-<id>"), which keeps joined sites apart."""
+    if s.get("site") is not None:
+        return str(s["site"])
+    return f"node-{s['node']}" if s.get("node") is not None else "unknown"
+
 class Run:
     """Incremental reader for one rounds.jsonl: remembers where it stopped."""
 
@@ -87,7 +95,7 @@ class Run:
             t["bytes_down"] += row.get("bytes_down", 0) or 0
             t["nodes_dropped"] += row.get("nodes_dropped", 0) or 0
             for s in row.get("sites") or []:
-                k = "unknown" if s.get("site") is None else str(s["site"])
+                k = site_label(s)
                 self.site_rounds[k] = self.site_rounds.get(k, 0) + 1
                 sent = s.get("bytes_up") if s.get("bytes_up") is not None else row.get("bytes_per_update", 0) or 0
                 self.site_bytes_up[k] = self.site_bytes_up.get(k, 0) + sent
@@ -164,7 +172,7 @@ def render(runs: list[Run]) -> str:
                        {**L, "side": side}, c.get(f"{side}_usd"))
             metric("fedfleet_round_wall_seconds", "gauge", "Wall time of the latest round, row to row", L, c.get("wall_seconds"))
         for s in row.get("sites") or []:
-            SL = {**L, "site": "unknown" if s.get("site") is None else s["site"]}
+            SL = {**L, "site": site_label(s)}
             metric("fedfleet_site_train_seconds", "gauge", "Site training time, latest round", SL, s.get("train_seconds"))
             metric("fedfleet_site_turnaround_seconds", "gauge",
                    "Instruction created to reply created, latest round (two clocks)", SL, s.get("turnaround_seconds"))

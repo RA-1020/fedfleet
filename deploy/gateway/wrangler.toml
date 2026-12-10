@@ -9,13 +9,13 @@ binding = "CONTROL_API"
 service_id = "01a1fdac-ecef-7c33-a2ef-daa387edcf25"
 remote = true
 
-# Writes (POST): 10 requests per minute per caller IP.
+# Writes (POST): 10 requests per minute per caller (signed-in person, token, or IP as a last resort).
 [[ratelimits]]
 name = "LIMITER"
 namespace_id = "1001"
 simple = { limit = 10, period = 60 }
 
-# Reads (GET): 120 requests per minute per caller IP, for the console's polling.
+# Reads (GET): 120 requests per minute per caller, for the console's polling.
 [[ratelimits]]
 name = "READ_LIMITER"
 namespace_id = "1002"

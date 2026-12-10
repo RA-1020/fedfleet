@@ -39,3 +39,11 @@ def test_cert_days_left_from_a_live_handshake(tmp_path):
 def test_nothing_when_unset_or_unreachable():
     assert ex.cert_text(None) == ""
     assert ex.cert_text(("127.0.0.1", 9)) == ""
+
+
+def test_joined_sites_keep_separate_labels():
+    from fedfleet_exporter import site_label
+    assert site_label({"site": 2, "node": 9}) == "2"
+    assert site_label({"site": None, "node": 123}) == "node-123"
+    assert site_label({"site": None, "node": 456}) != site_label({"site": None, "node": 123})
+    assert site_label({}) == "unknown"
