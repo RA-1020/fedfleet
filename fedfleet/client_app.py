@@ -18,8 +18,7 @@ from flwr.common.secure_aggregation.secaggplus_constants import RECORD_KEY_CONFI
 from flwr.compat.common import recorddict_compat as compat
 
 from fedfleet.compress import add_gaussian_noise, clip_update, compress, update_norm
-from fedfleet.data import site_loaders
-from fedfleet.model import build_model, exchanged_module
+from fedfleet.tasks import task_of
 from fedfleet.task import evaluate, pick_device, train
 
 app = ClientApp()
@@ -37,18 +36,17 @@ def _setup(msg: Message, context: Context):
 def _build(context: Context):
     """Model, the exchanged part of it, and this site's data loaders (no weights loaded)."""
     cfg = context.run_config
-    head_only = bool(cfg["head-only"])
-    model = build_model(int(cfg["num-classes"]), str(cfg["backbone-path"]))
-    part = exchanged_module(model, head_only)
-    trainloader, testloader = site_loaders(
-        partition_id=int(context.node_config["partition-id"]),
-        num_partitions=int(context.node_config["num-partitions"]),
-        data_path=str(cfg["data-path"]),
-        num_classes=int(cfg["num-classes"]),
-        alpha=float(cfg["dirichlet-alpha"]),
-        batch_size=int(cfg["batch-size"]),
-    )
+    task = task_of(cfg)                     # fedfleet/tasks/: the model and data of this run
+    head_only = bool(cfg["head-only"]) and task.SUPPORTS_HEAD_ONLY
+    model = task.build_model(cfg)
+    part = task.exchanged(model, head_only)
+    trainloader, testloader = task.site_loaders(
+        int(context.node_config["partition-id"]), int(context.node_config["num-partitions"]), cfg)
     return cfg, head_only, model, part, trainloader, testloader
+
+
+def _trainable(cfg, model, head_only):
+    return task_of(cfg).trainable(model, head_only)
 
 
 def _reseed(cfg, msg: Message, context: Context, server_round: int | None = None) -> None:
@@ -89,7 +87,7 @@ def _secagg_train(msg: Message, context: Context) -> Message:
     t0 = time.perf_counter()
     # The training loss is not reported under SecAgg+ (it would leave the site unmasked).
     train(model, trainloader, int(cfg["local-epochs"]), float(cfg["lr"]),
-          head_only, pick_device())
+          head_only, pick_device(), params=_trainable(cfg, model, head_only))
     model.to("cpu")
     trained = [part.state_dict()[k].detach().numpy() for k in keys]
     norm = float(np.sqrt(sum(float(np.sum((t.astype(np.float64) - r.astype(np.float64)) ** 2))
@@ -170,7 +168,7 @@ def train_fn(msg: Message, context: Context) -> Message:
     _reseed(cfg, msg, context)
     t0 = time.perf_counter()
     loss = train(model, trainloader, int(cfg["local-epochs"]), float(cfg["lr"]),
-                 head_only, pick_device())
+                 head_only, pick_device(), params=_trainable(cfg, model, head_only))
     model.to("cpu")
     trained = ArrayRecord(torch_state_dict=part.state_dict())
     norm = update_norm(trained, msg.content["arrays"])

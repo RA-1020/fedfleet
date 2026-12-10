@@ -1,4 +1,5 @@
-"""Local training and evaluation, run at each site."""
+"""Local training and evaluation, shared by every task (fedfleet/tasks/): any classifier
+that returns logits for cross-entropy."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from fedfleet.model import FedFleetNet, freeze_backbone
+from fedfleet.model import freeze_backbone
 
 
 def pick_device() -> torch.device:
@@ -17,16 +18,19 @@ def pick_device() -> torch.device:
     return torch.device("cpu")
 
 
-def train(model: FedFleetNet, loader: DataLoader, epochs: int, lr: float,
-          head_only: bool, device: torch.device) -> float:
+def train(model: nn.Module, loader: DataLoader, epochs: int, lr: float,
+          head_only: bool, device: torch.device, params=None) -> float:
+    """Train for `epochs` passes. `params` = what the task's trainable() returned; without it
+    (older callers, the radio model) the head-only rule of the radio model applies."""
     model.to(device)
-    if head_only:
-        freeze_backbone(model)
-        params = model.head.parameters()
-        model.head.train()
-    else:
-        params = model.parameters()
-        model.train()
+    if params is None:
+        if head_only:
+            freeze_backbone(model)
+            params = model.head.parameters()
+            model.head.train()
+        else:
+            params = model.parameters()
+            model.train()
     opt = torch.optim.Adam(params, lr=lr)
     loss_fn = nn.CrossEntropyLoss()
     total, count = 0.0, 0
@@ -43,7 +47,7 @@ def train(model: FedFleetNet, loader: DataLoader, epochs: int, lr: float,
 
 
 @torch.no_grad()
-def evaluate(model: FedFleetNet, loader: DataLoader, device: torch.device) -> tuple[float, float]:
+def evaluate(model: nn.Module, loader: DataLoader, device: torch.device) -> tuple[float, float]:
     model.to(device).eval()
     loss_fn = nn.CrossEntropyLoss(reduction="sum")
     loss, correct, n = 0.0, 0, 0

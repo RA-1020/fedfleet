@@ -164,6 +164,28 @@ flwr run . fedfleet-cloud --stream --run-config 'data-path="~/fedfleet/data/RML2
 
 Write paths with `~/` as shown. Flower runs the app from a copy in its own folder, so relative paths are not found, and `~/` works on machines with different home folders (your Mac and the VM).
 
+## 6a. Tasks: training something other than radio signals
+
+What a federation learns is a **task plug-in**, chosen per run with `task=`. The platform
+(aggregation, SecAgg+, DP, compression, checkpoints, metering) is the same for every task.
+
+| task | data | model | what travels per site per round |
+|---|---|---|---|
+| `radioml-vit` (default) | RadioML 2016.10a spectrograms, 11 classes | frozen Tiny ViT + small head | 28,248 B (head only) |
+| `cifar10-cnn` | CIFAR-10 photos, 10 classes | 3-layer CNN, all weights trained | 756,700 B (int8: 190,270 B) |
+
+```bash
+python3 scripts/fetch_dataset.py cifar10          # 163 MB, MD5-checked, into ~/fedfleet-data
+flwr run . local --stream --run-config \
+  'task="cifar10-cnn" data-path="~/fedfleet-data/cifar-10-python.tar.gz" compression="int8"'
+```
+
+With `data-path` empty each task uses synthetic data (CI runs both tasks this way). A
+checkpoint records its task, and resuming it under another task is refused. To add a task,
+write one module in `fedfleet/tasks/` with the interface described in
+`fedfleet/tasks/__init__.py` and add it to `TASKS`; Flower ships the app folder to the sites
+with every run, so the sites need the data, not new code installed.
+
 ## 7. TLS and site authentication
 
 The aggregator encrypts every connection with TLS, and only sites whose public key has been registered may join. The scripts switch to secure mode automatically when the files exist: the launcher when `certificates/server.pem` is present on the VM, and the site scripts when `certificates/ca.pem` and `keys/site-<i>.key` are present on the Mac.

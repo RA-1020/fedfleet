@@ -98,7 +98,7 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -e . "flwr[dp]==1.38.0"
-      - name: Plain and SecAgg+ federations, 3 sites, 2 rounds
+      - name: Plain, SecAgg+ and CIFAR-10-task federations, 3 sites, 2 rounds
         run: scripts/ci_federation.sh 2 3
 
   secrets:

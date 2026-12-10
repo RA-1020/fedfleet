@@ -88,6 +88,8 @@ run() {   # $1 = name, $2 = extra run config
 
 run plain ""
 run secagg "secagg=true"
+run cifar "task='cifar10-cnn' compression='int8'"   # second task plug-in, synthetic images
 
 echo "== checks"
-python3 scripts/ci_check_runs.py --rounds "$ROUNDS" --sites "$SITES" "$WORK/runs/plain" "$WORK/runs/secagg"
+python3 scripts/ci_check_runs.py --rounds "$ROUNDS" --sites "$SITES" "$WORK/runs/plain" "$WORK/runs/secagg" \
+  --task-run "$WORK/runs/cifar:cifar10-cnn"
