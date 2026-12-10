@@ -53,4 +53,4 @@ def test_missing_site_reply_fails(tmp_path):
     make(tmp_path / "plain", [0.2030, 0.2485], [0.1, -0.05, 0.02], sites=2)
     make(tmp_path / "secagg", [0.2030, 0.2485], [0.1, -0.05, 0.02])
     code, out = check(tmp_path)
-    assert code == 1 and "of 3 sites replied" in out
+    assert code == 1 and "2 sites replied, expected 3" in out

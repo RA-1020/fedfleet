@@ -1,11 +1,12 @@
 """Checks for the CI federation (scripts/ci_federation.sh, task 15.2).
 
     python3 scripts/ci_check_runs.py --rounds 2 --sites 3 <plain run folder> <secagg run folder> \
-        [--task-run <folder>:<task name> ...]
+        [--task-run <folder>:<task name>[:<replies>:<refusal text>] ...]
 
 For each run: every round is logged, aggregated, and answered by every site, with a finite
 global accuracy; each --task-run (a run of another task plug-in, fedfleet/tasks/) must pass
-the same checks and log its task name on every round. Then the two properties the live system was shown to have:
+the same checks and log its task name on every round; with <replies>, that many sites must
+reply each round and every other site's refusal must be logged with <refusal text> in its reason. Then the two properties the live system was shown to have:
   * SecAgg+ gives the model plain averaging gives, up to its quantisation: Flower's SecAgg+
     rounds each value up or down at random (stochastic rounding), so the two runs are not
     bit-identical. Measured on 27 Nov (3 sites, 2 rounds, synthetic data): largest parameter
@@ -56,7 +57,8 @@ def param_diff(a: Path, b: Path) -> float:
     return float((fa - fb).abs().max())
 
 
-def check_run(name: str, rows: list[dict], want_rounds: int, sites: int) -> None:
+def check_run(name: str, rows: list[dict], want_rounds: int, sites: int, refusal: str = "",
+              asked: int | None = None) -> None:
     if [r.get("round") for r in rows] != list(range(1, want_rounds + 1)):
         fail(f"{name}: rounds logged {[r.get('round') for r in rows]}, expected 1..{want_rounds}")
     for r in rows:
@@ -64,7 +66,12 @@ def check_run(name: str, rows: list[dict], want_rounds: int, sites: int) -> None
         if r.get("aggregated") is False:
             fail(f"{name} round {n}: not aggregated ({r.get('skipped')})")
         if r.get("nodes_replied") != sites:
-            fail(f"{name} round {n}: {r.get('nodes_replied')} of {sites} sites replied")
+            fail(f"{name} round {n}: {r.get('nodes_replied')} sites replied, expected {sites}")
+        if refusal:
+            reasons = [e.get("reason", "") for e in r.get("errors", [])]
+            if len(reasons) != (asked or sites) - sites or not all(refusal in x for x in reasons):
+                fail(f"{name} round {n}: expected {(asked or sites) - sites} refusal(s) with "
+                     f"{refusal!r}, got {reasons}")
         acc = r.get("global_acc")
         if not isinstance(acc, (int, float)) or not math.isfinite(acc):
             fail(f"{name} round {n}: global accuracy {acc!r}")
@@ -85,9 +92,14 @@ def main() -> None:
     check_run("plain", plain, a.rounds, a.sites)
     check_run("secagg", secagg, a.rounds, a.sites)
     for spec in a.task_run:
-        folder, _, task = spec.rpartition(":")
+        parts = spec.split(":")
+        folder, task = parts[0], parts[1]
+        replies = int(parts[2]) if len(parts) > 2 else a.sites
+        refusal = ":".join(parts[3:]) if len(parts) > 3 else ""
         rows = rounds(Path(folder))
-        check_run(task, rows, a.rounds, a.sites)
+        check_run(task, rows, a.rounds, replies, refusal, asked=a.sites)
+        if refusal:
+            print(f"   {task}: {a.sites - replies} site(s) refused each round, reason logged")
         wrong = {r.get("task") for r in rows} - {task}
         if wrong:
             fail(f"{task}: rounds logged task {sorted(map(str, wrong))}")

@@ -214,6 +214,16 @@ No code is uploaded. A model is a **description**: JSON listing standard layers 
    that name, refuses before opening any data; the aggregator logs the reason for that site
    and round and aggregates the sites that agreed.
 
+**A site's privacy floor.** A site can also refuse any run, of any task, that is less private
+than it accepts, as NVIDIA FLARE's per-site privacy policies do:
+```bash
+python -m fedfleet.site_cli privacy --min-noise 1.0 --dp-mode local --max-epsilon 10
+```
+`--dp-mode local` means the noise must be added on the site, so the site need not trust the
+aggregator; `--max-epsilon` means the run must stop before epsilon passes it; `--require-secagg`
+means the aggregator may only see masked updates. CI runs a model-spec federation in which one
+site has not approved the description and must refuse with its reason logged.
+
 Accuracy is measured on `~/fedfleet-data/<dataset>-test.npz` on the aggregator if the operator
 put one there, otherwise on the sites' own 20% test splits (weighted). DP and SecAgg+ switch
 site evaluation off, so with them the aggregator test file is required.

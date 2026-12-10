@@ -5,6 +5,8 @@
     python -m fedfleet.site_cli review model.json      # what the model is, its size and hash
     python -m fedfleet.site_cli approve model.json     # shows the same, then asks
     python -m fedfleet.site_cli revoke <hash>
+    python -m fedfleet.site_cli privacy --min-noise 1.0 --dp-mode local --max-epsilon 10
+    python -m fedfleet.site_cli privacy --clear
     python -m fedfleet.site_cli show
 
 Everything is kept in this machine's policy file (fedfleet/site_policy.py; --policy to use
@@ -50,7 +52,14 @@ def main(argv=None) -> int:
     p.add_argument("--yes", action="store_true", help="do not ask (for scripts)")
     p = sub.add_parser("revoke", help="withdraw an approval")
     p.add_argument("hash")
-    sub.add_parser("show", help="this site's datasets and approvals")
+    p = sub.add_parser("privacy", help="the least privacy this site accepts for any run")
+    p.add_argument("--require-dp", action="store_true")
+    p.add_argument("--min-noise", type=float, help="smallest DP noise multiplier accepted")
+    p.add_argument("--dp-mode", choices=("central", "local"), help="local: noise must be added on this site")
+    p.add_argument("--max-epsilon", type=float, help="the run must stop before epsilon passes this")
+    p.add_argument("--require-secagg", action="store_true")
+    p.add_argument("--clear", action="store_true", help="remove the floor")
+    sub.add_parser("show", help="this site's datasets, approvals and privacy floor")
     a = ap.parse_args(argv)
     path = Path(a.policy).expanduser()
 
@@ -99,12 +108,29 @@ def main(argv=None) -> int:
                 return 1
             sp.save(path, policy)
             print("revoked")
+        elif a.cmd == "privacy":
+            if a.clear:
+                policy.pop("privacy", None)
+                sp.save(path, policy)
+                print("privacy floor removed")
+                return 0
+            floor = {k: v for k, v in (("require_dp", a.require_dp or None), ("min_noise_multiplier", a.min_noise),
+                                       ("dp_mode", a.dp_mode), ("max_epsilon", a.max_epsilon),
+                                       ("require_secagg", a.require_secagg or None)) if v is not None}
+            if not floor:
+                print("give at least one rule, or --clear")
+                return 1
+            policy["privacy"] = sp.validate_floor(floor)
+            sp.save(path, policy)
+            print("privacy floor: " + ", ".join(f"{k}={v}" for k, v in floor.items()))
         elif a.cmd == "show":
             print(f"site {policy.get('site')}  ({path})")
             for n, d in sorted(policy["datasets"].items()):
                 print(f"  dataset  {n:<16} {d.get('format'):<13} {d.get('path')}")
             for h, d in sorted(policy["approved_specs"].items(), key=lambda kv: kv[1].get("approved_at", 0)):
                 print(f"  approved {h[:12]}  {d.get('name')}  ({d.get('params', 0):,} parameters)")
+            if policy.get("privacy"):
+                print("  privacy floor: " + ", ".join(f"{k}={v}" for k, v in policy["privacy"].items()))
             if policy.get("builtin_tasks") is not None:
                 print(f"  built-in tasks allowed: {', '.join(policy['builtin_tasks']) or 'none'}")
     except (SpecError, sp.SitePolicyError, OSError) as e:
