@@ -85,6 +85,9 @@ if ! grep -q '^FEDFLEET_ORIGIN_KEY=' /etc/fedfleet/control-api.env 2>/dev/null; 
   ( umask 077; printf 'FEDFLEET_ORIGIN_KEY=%s\n' "$(openssl rand -hex 32)" > /etc/fedfleet/control-api.env )
   echo "   new origin key in /etc/fedfleet/control-api.env (the gateway must be given it after a real loss)"
 fi
+# The control API reads alert state from Prometheus, which listens on this machine's Tailscale address.
+sed -i '/^FEDFLEET_PROMETHEUS=/d' /etc/fedfleet/control-api.env
+printf 'FEDFLEET_PROMETHEUS=http://%s:9090\n' "$TS" >> /etc/fedfleet/control-api.env
 chmod 600 /etc/fedfleet/control-api.env
 
 step "systemd units (the repo's, with this machine's Tailscale address)"

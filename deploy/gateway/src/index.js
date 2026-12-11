@@ -87,6 +87,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/" && request.method === "GET") {
+      // A person opening the address gets the console; scripts asking for JSON get the route list.
+      if ((request.headers.get("accept") || "").includes("text/html")) return Response.redirect(`${url.origin}/console/`, 302);
       return json(200, { service: "FedFleet gateway", console: "/console/", routes: ROUTES.map(([m, r]) => `${m} ${r.source}`) });
     }
     if (url.pathname === "/console" && request.method === "GET") return Response.redirect(`${url.origin}/console/`, 301);

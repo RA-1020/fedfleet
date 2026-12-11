@@ -9,11 +9,18 @@ import type {
 type J = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<J> {
-  const r = await fetch(path, {
-    method, credentials: "same-origin",
-    headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  })
+  let r: Response
+  try {
+    r = await fetch(path, {
+      method, credentials: "same-origin",
+      headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    // When the Access session ends, Cloudflare answers with a redirect to its sign-in page, which
+    // the browser will not follow for a script: the call fails without a status.
+    throw new Error("Lost contact with FedFleet. Your sign-in may have expired: reload the page to sign in again.")
+  }
   let data: J = {}
   try { data = await r.json() } catch { /* not JSON: keep the status */ }
   if (!r.ok) {
@@ -158,9 +165,12 @@ export const live: Backend = {
     return { user: w.user, role: w.role, mode: w.mode }
   },
   overview,
+  // A run's page needs only the run list and its own rounds: two calls per refresh, not the Overview's four.
   run: async (id) => {
-    const [o, m] = await Promise.all([overview(), roundsOf(id)])
-    return { run: o.runs.find((r) => r.id === id) ?? null, rounds: (m.rounds as J[]).map(toRound) }
+    const [o, t, m] = await Promise.all([get("/overview"), tasks().catch(() => [] as Task[]), roundsOf(id)])
+    const titles = new Map(t.map((x) => [x.name, x.title]))
+    const r = (o.runs as J[]).find((x) => x.run === id)
+    return { run: r ? toRun(r, titles) : null, rounds: (m.rounds as J[]).map(toRound) }
   },
   metrics,
   tasks,

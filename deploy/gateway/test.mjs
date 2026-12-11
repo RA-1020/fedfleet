@@ -11,8 +11,12 @@ const env = {
 };
 const req = (path, opts = {}) => worker.fetch(new Request("https://gw.example" + path, opts), env);
 const auth = { authorization: "Bearer user-token" };
+let r0;
 
 assert.equal((await req("/")).status, 200);
+r0 = await req("/", { headers: { accept: "text/html,application/xhtml+xml" } });
+assert.equal(r0.status, 302);
+assert.equal(r0.headers.get("location"), "https://gw.example/console/");
 assert.equal((await req("/admin", { headers: auth })).status, 404);
 assert.equal((await req("/runs", { method: "DELETE", headers: auth })).status, 404);
 assert.equal((await req("/status")).status, 401);
