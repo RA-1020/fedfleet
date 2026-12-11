@@ -5,7 +5,9 @@ routes: `GET /healthz`, `GET /status`, `GET /runs`, `GET /runs/<name>`, `POST /r
 the console `POST /runs/<name>/stop`, `GET /tasks`, `GET /sites`, `GET /overview`,
 `GET /estimate` (the only route whose query string is passed on, and only letters, digits and
 `_=&.-`), `POST /operations/site2`, the model description routes (`/specs`, 12,000-byte bodies)
-and the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`). For each request it:
+the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`) and
+`GET /metrics/<run>`, `GET /alerts`, `GET /audit` for the console's Metrics and Operations pages.
+It also serves the console itself (below). For each API request it:
 
 1. checks `Authorization: Bearer <API_TOKEN>` (a Worker secret);
 2. applies a rate limit per caller IP: 10 writes (POST) a minute, and separately 120 reads
@@ -18,7 +20,22 @@ and the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remo
 Workers VPC was in beta (free on all plans) when this was built. Without a domain, a named
 public tunnel hostname is not possible, which is why the VPC binding is used.
 
-Tests: `node deploy/gateway/test.mjs` (fake binding and limiter).
+## The console
+
+The console (`deploy/console`) is static files served by this Worker under `/console/`, from
+Workers static assets (`[assets]` in `wrangler.toml`, `run_worker_first` so the Worker adds a
+strict content security policy and cache headers). The console and the API share one address,
+so the browser's calls are same-origin: Cloudflare Access signs the person in for both, its
+cookie goes with every call and the browser never holds a token. Console files never reach the
+control API. Without Access configured, the console loads but its calls are refused (401): it
+is meant to be used with per-person sign-in. Build it before every deploy:
+
+```
+npm --prefix deploy/console ci && npm --prefix deploy/console run build
+cd deploy/gateway && npx wrangler deploy
+```
+
+Tests: `node deploy/gateway/test.mjs` (fake binding, limiter and assets).
 
 Set-up, in order (details in the main plan doc):
 1. `npx wrangler tunnel create fedfleet-agg` (prints the tunnel id).

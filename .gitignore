@@ -20,3 +20,8 @@ keys/
 .coverage
 coverage.xml
 pytest.xml
+
+# The console (deploy/console): dependencies and builds are made locally, never committed
+deploy/console/node_modules/
+deploy/console/dist/
+deploy/console/dist-live/

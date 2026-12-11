@@ -759,6 +759,121 @@ def _all_runs(flwr_runs: dict | None) -> list[dict]:
     return out
 
 
+def _site_label(s: dict) -> str:
+    """The same names the exporter gives sites: site-<partition>, or node-<id> for a site that joined."""
+    if s.get("site") is not None:
+        return f"site-{s['site']}"
+    return f"node-{s['node']}" if s.get("node") is not None else "unknown"
+
+
+@app.get("/metrics/{name:path}", dependencies=[Depends(require_key)])
+def run_metrics(name: str) -> dict:
+    """Every round of one run with the values the Grafana panels plot, for the console's Metrics page.
+    Read from the run's rounds.jsonl, the file the exporter turns into Prometheus metrics, so the two agree."""
+    path = _run_files().get(name)
+    if path is None:
+        raise HTTPException(404, "no such run")
+    rows, bad = parse_rows(path.read_text(errors="replace"))
+    rates = _rates()
+    computed = {id(r): c for r, c in run_costs(rows, rates)} if rates else {}
+    out, total, resumed = [], 0.0, False
+    for r in rows:
+        if r.get("event") == "resumed":
+            resumed = True
+            continue
+        if not (isinstance(r.get("round"), int) and r["round"] >= 1):
+            continue
+        c = r["cost"] if isinstance(r.get("cost"), dict) else computed.get(id(r)) or {}
+        if c.get("total_usd") is not None:
+            total += float(c["total_usd"])
+        dp = r.get("dp") or {}
+        sites = r.get("sites") or []
+        clipped = [s.get("clipped") for s in sites if s.get("clipped") is not None]
+        out.append({
+            "round": r["round"], "timestamp": r.get("timestamp"),
+            "accuracy": r.get("global_acc"), "loss": r.get("global_loss"),
+            "online": r.get("nodes_online"), "asked": r.get("nodes_asked"), "replied": r.get("nodes_replied"),
+            "dropped": r.get("nodes_dropped"), "bytes_up": r.get("bytes_up"), "bytes_down": r.get("bytes_down"),
+            "seconds": r.get("train_round_seconds"), "wall_seconds": c.get("wall_seconds"),
+            "provider_usd": c.get("provider_usd"), "customer_usd": c.get("customer_usd"),
+            "total_usd": c.get("total_usd"), "cumulative_usd": round(total, 8) if c else None,
+            "epsilon": dp.get("epsilon"), "max_epsilon": dp.get("max_epsilon"),
+            "noise_multiplier": dp.get("noise_multiplier"), "dp_mode": dp.get("mode") if dp else None,
+            "sites_clipped": sum(1 for x in clipped if x) if clipped else None,
+            "sites": {_site_label(s): {"train_seconds": s.get("train_seconds"),
+                                       "turnaround_seconds": s.get("turnaround_seconds")} for s in sites},
+            "resumed": resumed,
+        })
+        resumed = False
+    return {"run": name, "bad_lines": bad, "rounds": out,
+            "note": "Costs are list prices before free tiers and credits."}
+
+
+PROMETHEUS = os.environ.get("FEDFLEET_PROMETHEUS", "http://100.69.230.89:9090").rstrip("/")
+
+
+def _prometheus_rules() -> dict:
+    import urllib.request
+    with urllib.request.urlopen(f"{PROMETHEUS}/api/v1/rules?type=alert", timeout=5) as r:
+        return json.loads(r.read())
+
+
+def _plain(template: str | None) -> str:
+    """A rule's annotation without its templates: {{ $labels.service }} only has a value on a firing
+    instance, so the rule-level text names the label instead ("service is not running ...") and drops
+    values such as {{ $value }}."""
+    text = re.sub(r"\{\{\s*\$labels\.(\w+)\s*\}\}", r"\1", template or "")
+    return re.sub(r"\s*\{\{[^}]*\}\}\s*", " ", text).strip()     # {{ $value ... }}: no value without an instance
+
+
+@app.get("/alerts", dependencies=[Depends(require_key)])
+def alerts() -> dict:
+    """The alert rules and their state as Prometheus evaluates them (the same rules that message Telegram)."""
+    try:
+        groups = _prometheus_rules()["data"]["groups"]
+    except Exception:
+        raise HTTPException(503, "could not read the alert rules from Prometheus")
+    out = []
+    for g in groups:
+        for rule in g.get("rules", []):
+            if rule.get("type") != "alerting":
+                continue
+            ann = rule.get("annotations") or {}
+            instances = [{"summary": (a.get("annotations") or {}).get("summary"),
+                          "since": a.get("activeAt"), "state": a.get("state")} for a in rule.get("alerts", [])]
+            out.append({"name": rule["name"], "state": rule.get("state") or "inactive",
+                        "severity": (rule.get("labels") or {}).get("severity"),
+                        "summary": _plain(ann.get("summary")), "description": _plain(ann.get("description")),
+                        "instances": instances})
+    out.sort(key=lambda a: ({"firing": 0, "pending": 1}.get(a["state"], 2), a["name"]))
+    return {"alerts": out, "firing": sum(1 for a in out if a["state"] == "firing")}
+
+
+@app.get("/audit", dependencies=[Depends(require_operator)])
+def audit_log() -> dict:
+    """The latest 50 changes (every request but reads), newest first, for the console's Operations page.
+    Reads only the end of the log; the full file stays on the aggregator."""
+    try:
+        with AUDIT.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 512_000))
+            lines = f.read().decode(errors="replace").splitlines()[1:]   # the first line may be cut
+    except OSError:
+        lines = []
+    out = []
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if e.get("method") in ("GET", "HEAD"):
+            continue
+        out.append({k: e.get(k) for k in ("time", "user", "token_id", "method", "path", "status", "run", "action")})
+        if len(out) == 50:
+            break
+    return {"entries": out}
+
+
 @app.get("/tasks", dependencies=[Depends(require_key)])
 def tasks() -> dict:
     out = []
@@ -771,6 +886,20 @@ def tasks() -> dict:
     return {"tasks": out, "default": DEFAULT_TASK}
 
 
+def _node_partitions() -> dict[str, int]:
+    """Flower node id -> partition number of the built-in sites, from the newest run's latest round
+    (each round row lists the sites that replied with both). Joined sites have no partition."""
+    runs = sorted(_run_files().values(), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in runs[:10]:
+        rows, _ = parse_rows(path.read_text(errors="replace"))
+        for row in reversed(rows):
+            found = {str(s["node"]): int(s["site"]) for s in row.get("sites") or []
+                     if s.get("node") is not None and s.get("site") is not None}
+            if found:
+                return found
+    return {}
+
+
 @app.get("/sites", dependencies=[Depends(require_key)])
 def sites() -> dict:
     try:
@@ -779,19 +908,26 @@ def sites() -> dict:
         raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
     keep = ("node-id", "status", "created-at", "online-at", "online-elapsed", "offline-at")
     names = {str(e.get("node_id")): e for e in _registry().values()}
+    partitions = _node_partitions()
+    machines = {k: v.get("name") for k, v in ((_rates() or {}).get("sites") or {}).items()}
     listed = []
     for n in nodes:
         row = {k.replace("-", "_"): n.get(k) for k in keep}
         joined = names.get(str(n.get("node-id")))
-        row.update(name=joined["site"] if joined else None, joined=bool(joined),
-                   residency=joined.get("residency") if joined else None,
+        part = None if joined else partitions.get(str(n.get("node-id")))
+        row.update(name=joined["site"] if joined else (f"site-{part}" if part is not None else None),
+                   joined=bool(joined), residency=joined.get("residency") if joined else None,
+                   machine=machines.get(str(part)) if part is not None else None,
                    removed=bool(joined and joined.get("removed")))
         listed.append(row)
     st = _elastic_state() or {}
+    rates = _rates() or {}
+    azure = {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person", "vm_minutes_today",
+                                    "budget_minutes_per_day", "vm_cost_today", "site_not_joined")} if st else None
+    if azure is not None:
+        azure["usd_per_hour"] = (rates.get("sites", {}).get("2") or {}).get("usd_per_hour")
     return {"sites": listed, "online": sum(1 for n in listed if n["status"] == "online"),
-            "azure_site": {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person",
-                                                  "vm_minutes_today", "budget_minutes_per_day",
-                                                  "vm_cost_today", "site_not_joined")} if st else None,
+            "azure_site": azure,
             "azure_events": _recent_events(5)}
 
 

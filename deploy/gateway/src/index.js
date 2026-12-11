@@ -10,6 +10,8 @@
 // Secrets (wrangler secret put): API_TOKEN, ORIGIN_KEY. Bindings (wrangler.toml): CONTROL_API,
 // LIMITER (writes: POST, 10 a minute) and READ_LIMITER (reads: GET, 120 a minute, enough for the
 // console polling every few seconds).
+// The console (deploy/console, built to deploy/console/dist) is served from this Worker's static
+// assets under /console/, on the same address as the API, so its calls carry the Access sign-in.
 
 import { identityOf, verifyAccessJwt } from "./access.js";
 
@@ -34,6 +36,9 @@ const ROUTES = [
   ["POST", /^\/joins$/],
   ["POST", /^\/joins\/[0-9a-f]{16}\/(approve|reject)$/],
   ["POST", /^\/sites\/[a-z0-9][a-z0-9-]{1,30}\/remove$/],
+  ["GET", /^\/metrics\/[a-z0-9][a-z0-9.\-/]{0,80}$/],
+  ["GET", /^\/alerts$/],
+  ["GET", /^\/audit$/],
 ];
 // Largest request body per route: a model description can list up to 32 layers and 100 classes.
 const BODY_LIMIT = { "/specs": 12000 };
@@ -49,6 +54,26 @@ function json(status, body) {
   });
 }
 
+// The console's own files: scripts, styles and fonts from this address only; inline style
+// attributes are allowed because the charts set them. No framing.
+const CONSOLE_HEADERS = {
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+};
+
+async function consoleFile(request, env, url) {
+  if (!env.ASSETS) return json(404, { error: "console not deployed: build deploy/console before wrangler deploy" });
+  const path = url.pathname.slice("/console".length) || "/";
+  const res = await env.ASSETS.fetch(new Request(new URL(path, url.origin), { method: "GET", headers: request.headers }));
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(CONSOLE_HEADERS)) out.headers.set(k, v);
+  // index.html must be re-read after every deploy; the hashed files under assets/ never change.
+  out.headers.set("cache-control", path.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache");
+  return out;
+}
+
 function sameToken(a, b) {
   const enc = new TextEncoder();
   const x = enc.encode(a), y = enc.encode(b);
@@ -62,7 +87,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/" && request.method === "GET") {
-      return json(200, { service: "FedFleet gateway", routes: ROUTES.map(([m, r]) => `${m} ${r.source}`) });
+      return json(200, { service: "FedFleet gateway", console: "/console/", routes: ROUTES.map(([m, r]) => `${m} ${r.source}`) });
+    }
+    if (url.pathname === "/console" && request.method === "GET") return Response.redirect(`${url.origin}/console/`, 301);
+    if (url.pathname.startsWith("/console/") && !url.pathname.includes("..")) {
+      if (request.method !== "GET" && request.method !== "HEAD") return json(405, { error: "the console is read-only" });
+      return consoleFile(request, env, url);
     }
     if (url.pathname.includes("..") || !ROUTES.some(([m, r]) => m === request.method && r.test(url.pathname))) {
       return json(404, { error: "no such route" });

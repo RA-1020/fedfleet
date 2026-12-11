@@ -141,4 +141,31 @@ await areq("/runs/x/stop", { method: "POST", headers: { "cf-access-jwt-assertion
 assert.equal(keys.at(-1), "op@x.y:POST");
 env.READ_LIMITER = undefined;
 assert.equal((await req("/whoami", { headers: auth })).status, 200);
-console.log("ok gateway: routes, token, origin key, body limit, rate limit, tunnel failure, v2 routes, query, read/write limits, Access sign-in");
+// console metrics and alerts
+for (const p of ["/metrics/fedfleet-runs-mig", "/metrics/fedfleet-runs-e9/full-lr0.0005", "/alerts", "/audit"]) {
+  assert.ok((await req(p, { headers: auth })).ok, p);
+  assert.equal(calls.at(-1).u, "http://127.0.0.1:8088" + p);
+}
+assert.equal((await req("/metrics", { headers: auth })).status, 404);
+assert.equal((await req("/alerts", { method: "POST", headers: auth })).status, 404);
+// the console: static files with their own headers, no sign-in check here (Access guards the hostname)
+const served = [];
+env.ASSETS = { fetch: async (r) => { served.push(new URL(r.url).pathname); return new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }); } };
+const beforeConsole = calls.length;
+r = await req("/console/");
+assert.equal(r.status, 200);
+assert.equal(served.at(-1), "/");
+assert.match(r.headers.get("content-security-policy"), /default-src 'self'/);
+assert.equal(r.headers.get("cache-control"), "no-cache");
+r = await req("/console/assets/index-abc.js");
+assert.equal(served.at(-1), "/assets/index-abc.js");
+assert.match(r.headers.get("cache-control"), /immutable/);
+assert.equal((await req("/console")).status, 301);
+assert.equal((await req("/console/", { method: "POST", body: "x" })).status, 405);
+const files = served.length;
+assert.equal((await req("/console/../status")).status, 401, "normalised to /status, which needs sign-in");
+assert.equal(served.length, files, "no console file for a path that leaves /console/");
+assert.equal(calls.length, beforeConsole, "console files never reach the control API");
+delete env.ASSETS;
+assert.equal((await req("/console/")).status, 404);
+console.log("ok gateway: console files, metrics and alerts routes, routes, token, origin key, body limit, rate limit, tunnel failure, v2 routes, query, read/write limits, Access sign-in");
