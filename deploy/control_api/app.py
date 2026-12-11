@@ -53,9 +53,15 @@ Settings come from the environment (systemd EnvironmentFile, mode 600):
     FEDFLEET_ORIGIN_KEY   required; the gateway sends it as X-FedFleet-Origin-Key
     FEDFLEET_DIR          default ~/fedfleet (the project, its venv and data on this VM)
     FEDFLEET_CONNECTION   default fedfleet-vm (the [superlink.*] entry in ~/.flwr/config.toml)
-    FEDFLEET_AUDIT        default ~/fedfleet-audit/audit.jsonl: one JSON line per request (who,
-                          what, outcome); the gateway supplies the caller's address, client and
-                          a fingerprint of the token used, never the token
+    FEDFLEET_AUDIT        default ~/fedfleet-audit/audit.jsonl: one JSON line per change, and per
+                          request refused or failed (who, what, outcome); the gateway supplies
+                          the caller's address, client and a fingerprint of the token used,
+                          never the token. Backed up to Blob, never rotated.
+                          Successful reads go to reads.jsonl beside it: the console polls every
+                          few seconds, so they are kept apart, rotated at 20 MB (3 old files kept)
+                          and not backed up
+    FEDFLEET_PROMETHEUS   default http://100.69.230.89:9090 (rebuild/install.sh writes the new
+                          address into the environment file)
 Costs are list prices before free tiers and credits, from deploy/rates.toml.
 """
 from __future__ import annotations
@@ -103,11 +109,29 @@ SITE_SUPERLINK = os.environ.get("FEDFLEET_SITE_SUPERLINK", "fedfleet-agg:9092")
 HASH = re.compile(r"^[0-9a-f]{64}$")
 
 
+READS = AUDIT.with_name("reads.jsonl")
+READS_MAX = int(os.environ.get("FEDFLEET_READS_MAX_BYTES", str(20_000_000)))
+
+
+def _rotate(path: Path, keep: int = 3) -> None:
+    """reads.jsonl -> reads.jsonl.1 -> ... -> reads.jsonl.<keep>, the oldest dropped."""
+    for i in range(keep - 1, 0, -1):
+        older = path.with_name(f"{path.name}.{i}")
+        if older.exists():
+            older.replace(path.with_name(f"{path.name}.{i + 1}"))
+    path.replace(path.with_name(f"{path.name}.1"))
+
+
 def _audit(entry: dict) -> None:
-    """Append one line to the audit log. A failure to write is reported, never fatal."""
+    """Append one line to the audit log, or to the reads log for a successful read.
+    A failure to write is reported, never fatal."""
+    read = entry.get("method") in ("GET", "HEAD") and (entry.get("status") or 500) < 400
+    path = READS if read else AUDIT
     try:
-        AUDIT.parent.mkdir(parents=True, exist_ok=True)
-        with AUDIT.open("a") as f:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if read and path.exists() and path.stat().st_size > READS_MAX:
+            _rotate(path)
+        with path.open("a") as f:
             f.write(json.dumps(entry) + "\n")
     except OSError as e:
         print(f"audit log not written: {e}", file=sys.stderr)
@@ -814,7 +838,8 @@ PROMETHEUS = os.environ.get("FEDFLEET_PROMETHEUS", "http://100.69.230.89:9090").
 
 def _prometheus_rules() -> dict:
     import urllib.request
-    with urllib.request.urlopen(f"{PROMETHEUS}/api/v1/rules?type=alert", timeout=5) as r:
+    # Short: the console asks every few seconds, and a stopped Prometheus must not hold each poll.
+    with urllib.request.urlopen(f"{PROMETHEUS}/api/v1/rules?type=alert", timeout=2) as r:
         return json.loads(r.read())
 
 
@@ -852,7 +877,7 @@ def alerts() -> dict:
 @app.get("/audit", dependencies=[Depends(require_operator)])
 def audit_log() -> dict:
     """The latest 50 changes (every request but reads), newest first, for the console's Operations page.
-    Reads only the end of the log; the full file stays on the aggregator."""
+    Successful reads are in reads.jsonl, so the end of audit.jsonl holds the changes."""
     try:
         with AUDIT.open("rb") as f:
             f.seek(0, os.SEEK_END)

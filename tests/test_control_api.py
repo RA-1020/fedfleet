@@ -707,3 +707,18 @@ def test_audit_shows_changes_to_operators_only(tmp_path, monkeypatch):
     assert entries and all(e["method"] != "GET" for e in entries)
     assert entries[0]["path"] == "/runs/never-started/stop" and entries[0]["user"] == "op@example.com"
     assert "client_ip" not in entries[0]
+
+
+def test_successful_reads_kept_apart_and_rotated(monkeypatch):
+    log, reads = api.AUDIT, api.READS
+    before = len(log.read_text().splitlines()) if log.exists() else 0
+    c.get("/runs", headers=KEY)                                  # a successful read: reads.jsonl
+    c.get("/runs/nope", headers=KEY)                             # a failed read: stays in the audit log
+    rows = [json.loads(x) for x in log.read_text().splitlines()[before:]]
+    assert [(r["path"], r["status"]) for r in rows] == [("/runs/nope", 404)]
+    assert json.loads(reads.read_text().splitlines()[-1])["path"] == "/runs"
+    monkeypatch.setattr(api, "READS_MAX", 10)                    # rotate on the next read
+    for _ in range(5):
+        c.get("/status", headers=KEY)
+    assert reads.with_name("reads.jsonl.1").exists() and reads.with_name("reads.jsonl.3").exists()
+    assert not reads.with_name("reads.jsonl.4").exists()        # three old files kept, no more

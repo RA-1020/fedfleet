@@ -28,7 +28,8 @@ strict content security policy and cache headers). The console and the API share
 so the browser's calls are same-origin: Cloudflare Access signs the person in for both, its
 cookie goes with every call and the browser never holds a token. Console files never reach the
 control API. Without Access configured, the console loads but its calls are refused (401): it
-is meant to be used with per-person sign-in. Build it before every deploy:
+is meant to be used with per-person sign-in. A browser opening the gateway's own address is sent
+to `/console/`. Build it before every deploy:
 
 ```
 npm --prefix deploy/console ci && npm --prefix deploy/console run build

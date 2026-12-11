@@ -18,7 +18,7 @@ opened on the VM.
 | GET | `/overview` | `/status`, `/sites` and every run with its live state (queued, running, finished, stoppable) in one call: what the console polls |
 | GET | `/metrics/{name}` | one run, round by round, with every value the Grafana panels plot: accuracy, sites asked/replied, bytes, round and per-site times, provider and customer cost and the running total, epsilon and sites clipped, and which round followed a resume. Read from the run's `rounds.jsonl`, the file the exporter turns into Prometheus metrics, so the console and Grafana agree |
 | GET | `/alerts` | the alert rules and their state as Prometheus evaluates them (`FEDFLEET_PROMETHEUS`, default the aggregator's Tailscale address, port 9090); a firing rule lists its instances with their filled-in summaries. 503 if Prometheus cannot be reached |
-| GET | `/audit` | operators only: the latest 50 changes from the audit log (every request but reads), newest first: when, who, what, the answer |
+| GET | `/audit` | operators only: the latest 50 changes from the audit log, newest first: when, who, what, the answer |
 | GET | `/estimate` | `?task&rounds&min_nodes&head_only&compression&secagg`: median seconds, bytes and cost per round from earlier rounds of exactly that kind (DP runs excluded), times the rounds; `"basis": "none"` when there is no such round, never a guess |
 | POST | `/joins` | a site asks to join: `{"site", "public_key", "residency": "apac"\|"eu", "contact"}`. The key is made on the site by `python -m fedfleet.site_cli init` (ECDSA P-384, the format Flower's site authentication uses); the private key never leaves the site |
 | GET | `/joins` | join requests and their status (no keys or secrets) |
@@ -42,3 +42,8 @@ custom resources. Their design, with a Federation custom resource definition tha
 kind, is in `docs/design/11.1-control-api.md`.
 
 Install steps are in the chat log of 21 Nov and the main plan doc; tests: `python tests/test_control_api.py`.
+
+Audit: every change, and every request that was refused or failed, goes to
+`~/fedfleet-audit/audit.jsonl` (backed up to Blob, never rotated). Successful reads go to
+`reads.jsonl` beside it: the console polls every few seconds, so they are kept apart, rotated at
+20 MB with three old files kept, and not backed up.
