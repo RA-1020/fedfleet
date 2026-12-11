@@ -6,6 +6,15 @@ then forwards here through an outbound-only tunnel with a second, shared origin 
 neither the tunnel nor anyone on the VM's network can call this API without that key.
 
     GET  /healthz            liveness, no key needed (the tunnel's health check)
+    GET  /whoami             who the gateway says is calling, and their role
+
+Roles (FEDFLEET_ROLES, default /etc/fedfleet/roles.json, {"operators": ["person@example.com",
+"service:<Access service token id>"]}): operators start and stop runs, approve descriptions and
+joins, remove sites and power the Azure site; every other signed-in caller is a member, who can
+see everything, submit descriptions and ask to join. The caller is X-FedFleet-User, set by the
+gateway from its Cloudflare Access sign-in (or the shared token's fingerprint) and trusted only
+with the origin key; a local caller on the aggregator (watchdog, controller) sends none and is
+"system". Without a roles file every caller is an operator, as before (single-account mode).
     GET  /status             aggregator, monitoring and backup services; the latest run
     GET  /runs               every run: rounds, accuracy, resumes, dropouts, cost
     GET  /runs/{name}        one run, with per-round detail
@@ -126,6 +135,7 @@ async def audit_requests(request: Request, call_next):
             "client_ip": h.get("x-fedfleet-client-ip") if via_gateway else (request.client.host if request.client else None),
             "client_agent": (agent or "")[:200] or None,
             "token_id": h.get("x-fedfleet-token-id") if via_gateway else None,
+            "user": (h.get("x-fedfleet-user") or None) if via_gateway else None,
             "ms": round((time.time() - t0) * 1000),
         }
         entry.update(getattr(request.state, "audit", None) or {})
@@ -141,6 +151,37 @@ def require_key(x_fedfleet_origin_key: str = Header(default="")) -> None:
         raise HTTPException(503, "FEDFLEET_ORIGIN_KEY is not set on the server")
     if not hmac.compare_digest(x_fedfleet_origin_key.encode(), want.encode()):
         raise HTTPException(401, "missing or wrong origin key")
+
+
+ROLES_FILE = Path(os.environ.get("FEDFLEET_ROLES", "/etc/fedfleet/roles.json"))
+
+
+def _caller(request: Request) -> str:
+    """Who is calling: the gateway's verified identity, or "system" for a local service."""
+    return (request.headers.get("x-fedfleet-user") or "").strip()[:200] or "system"
+
+
+def _roles() -> dict | None:
+    try:
+        r = json.loads(ROLES_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def _role(user: str) -> str:
+    roles = _roles()
+    if roles is None or user == "system":
+        return "operator"           # single-account mode, or a service on the aggregator itself
+    ops = {str(x).lower() for x in roles.get("operators", [])}
+    return "operator" if user.lower() in ops else "member"
+
+
+def require_operator(request: Request, x_fedfleet_origin_key: str = Header(default="")) -> None:
+    require_key(x_fedfleet_origin_key)
+    user = _caller(request)
+    if _role(user) != "operator":
+        raise HTTPException(403, f"this needs the operator role; you are signed in as {user}")
 
 
 def _rates():
@@ -177,6 +218,13 @@ def _service_state(name: str) -> str:
 @app.get("/healthz")
 def healthz() -> dict:
     return {"ok": True}
+
+
+@app.get("/whoami", dependencies=[Depends(require_key)])
+def whoami(request: Request) -> dict:
+    user = _caller(request)
+    return {"user": user, "role": _role(user),
+            "mode": "single-account" if _roles() is None else "roles"}
 
 
 @app.get("/status", dependencies=[Depends(require_key)])
@@ -460,7 +508,7 @@ def _load_spec(h: str) -> dict | None:
 _start_lock = threading.Lock()
 
 
-@app.post("/runs", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/runs", status_code=202, dependencies=[Depends(require_operator)])
 def start_run(req: RunRequest, request: Request) -> dict:
     if not _start_lock.acquire(blocking=False):
         request.state.audit = {"run": req.name, "request": req.model_dump()}
@@ -711,6 +759,121 @@ def _all_runs(flwr_runs: dict | None) -> list[dict]:
     return out
 
 
+def _site_label(s: dict) -> str:
+    """The same names the exporter gives sites: site-<partition>, or node-<id> for a site that joined."""
+    if s.get("site") is not None:
+        return f"site-{s['site']}"
+    return f"node-{s['node']}" if s.get("node") is not None else "unknown"
+
+
+@app.get("/metrics/{name:path}", dependencies=[Depends(require_key)])
+def run_metrics(name: str) -> dict:
+    """Every round of one run with the values the Grafana panels plot, for the console's Metrics page.
+    Read from the run's rounds.jsonl, the file the exporter turns into Prometheus metrics, so the two agree."""
+    path = _run_files().get(name)
+    if path is None:
+        raise HTTPException(404, "no such run")
+    rows, bad = parse_rows(path.read_text(errors="replace"))
+    rates = _rates()
+    computed = {id(r): c for r, c in run_costs(rows, rates)} if rates else {}
+    out, total, resumed = [], 0.0, False
+    for r in rows:
+        if r.get("event") == "resumed":
+            resumed = True
+            continue
+        if not (isinstance(r.get("round"), int) and r["round"] >= 1):
+            continue
+        c = r["cost"] if isinstance(r.get("cost"), dict) else computed.get(id(r)) or {}
+        if c.get("total_usd") is not None:
+            total += float(c["total_usd"])
+        dp = r.get("dp") or {}
+        sites = r.get("sites") or []
+        clipped = [s.get("clipped") for s in sites if s.get("clipped") is not None]
+        out.append({
+            "round": r["round"], "timestamp": r.get("timestamp"),
+            "accuracy": r.get("global_acc"), "loss": r.get("global_loss"),
+            "online": r.get("nodes_online"), "asked": r.get("nodes_asked"), "replied": r.get("nodes_replied"),
+            "dropped": r.get("nodes_dropped"), "bytes_up": r.get("bytes_up"), "bytes_down": r.get("bytes_down"),
+            "seconds": r.get("train_round_seconds"), "wall_seconds": c.get("wall_seconds"),
+            "provider_usd": c.get("provider_usd"), "customer_usd": c.get("customer_usd"),
+            "total_usd": c.get("total_usd"), "cumulative_usd": round(total, 8) if c else None,
+            "epsilon": dp.get("epsilon"), "max_epsilon": dp.get("max_epsilon"),
+            "noise_multiplier": dp.get("noise_multiplier"), "dp_mode": dp.get("mode") if dp else None,
+            "sites_clipped": sum(1 for x in clipped if x) if clipped else None,
+            "sites": {_site_label(s): {"train_seconds": s.get("train_seconds"),
+                                       "turnaround_seconds": s.get("turnaround_seconds")} for s in sites},
+            "resumed": resumed,
+        })
+        resumed = False
+    return {"run": name, "bad_lines": bad, "rounds": out,
+            "note": "Costs are list prices before free tiers and credits."}
+
+
+PROMETHEUS = os.environ.get("FEDFLEET_PROMETHEUS", "http://100.69.230.89:9090").rstrip("/")
+
+
+def _prometheus_rules() -> dict:
+    import urllib.request
+    with urllib.request.urlopen(f"{PROMETHEUS}/api/v1/rules?type=alert", timeout=5) as r:
+        return json.loads(r.read())
+
+
+def _plain(template: str | None) -> str:
+    """A rule's annotation without its templates: {{ $labels.service }} only has a value on a firing
+    instance, so the rule-level text names the label instead ("service is not running ...") and drops
+    values such as {{ $value }}."""
+    text = re.sub(r"\{\{\s*\$labels\.(\w+)\s*\}\}", r"\1", template or "")
+    return re.sub(r"\s*\{\{[^}]*\}\}\s*", " ", text).strip()     # {{ $value ... }}: no value without an instance
+
+
+@app.get("/alerts", dependencies=[Depends(require_key)])
+def alerts() -> dict:
+    """The alert rules and their state as Prometheus evaluates them (the same rules that message Telegram)."""
+    try:
+        groups = _prometheus_rules()["data"]["groups"]
+    except Exception:
+        raise HTTPException(503, "could not read the alert rules from Prometheus")
+    out = []
+    for g in groups:
+        for rule in g.get("rules", []):
+            if rule.get("type") != "alerting":
+                continue
+            ann = rule.get("annotations") or {}
+            instances = [{"summary": (a.get("annotations") or {}).get("summary"),
+                          "since": a.get("activeAt"), "state": a.get("state")} for a in rule.get("alerts", [])]
+            out.append({"name": rule["name"], "state": rule.get("state") or "inactive",
+                        "severity": (rule.get("labels") or {}).get("severity"),
+                        "summary": _plain(ann.get("summary")), "description": _plain(ann.get("description")),
+                        "instances": instances})
+    out.sort(key=lambda a: ({"firing": 0, "pending": 1}.get(a["state"], 2), a["name"]))
+    return {"alerts": out, "firing": sum(1 for a in out if a["state"] == "firing")}
+
+
+@app.get("/audit", dependencies=[Depends(require_operator)])
+def audit_log() -> dict:
+    """The latest 50 changes (every request but reads), newest first, for the console's Operations page.
+    Reads only the end of the log; the full file stays on the aggregator."""
+    try:
+        with AUDIT.open("rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 512_000))
+            lines = f.read().decode(errors="replace").splitlines()[1:]   # the first line may be cut
+    except OSError:
+        lines = []
+    out = []
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if e.get("method") in ("GET", "HEAD"):
+            continue
+        out.append({k: e.get(k) for k in ("time", "user", "token_id", "method", "path", "status", "run", "action")})
+        if len(out) == 50:
+            break
+    return {"entries": out}
+
+
 @app.get("/tasks", dependencies=[Depends(require_key)])
 def tasks() -> dict:
     out = []
@@ -723,6 +886,20 @@ def tasks() -> dict:
     return {"tasks": out, "default": DEFAULT_TASK}
 
 
+def _node_partitions() -> dict[str, int]:
+    """Flower node id -> partition number of the built-in sites, from the newest run's latest round
+    (each round row lists the sites that replied with both). Joined sites have no partition."""
+    runs = sorted(_run_files().values(), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in runs[:10]:
+        rows, _ = parse_rows(path.read_text(errors="replace"))
+        for row in reversed(rows):
+            found = {str(s["node"]): int(s["site"]) for s in row.get("sites") or []
+                     if s.get("node") is not None and s.get("site") is not None}
+            if found:
+                return found
+    return {}
+
+
 @app.get("/sites", dependencies=[Depends(require_key)])
 def sites() -> dict:
     try:
@@ -731,19 +908,26 @@ def sites() -> dict:
         raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
     keep = ("node-id", "status", "created-at", "online-at", "online-elapsed", "offline-at")
     names = {str(e.get("node_id")): e for e in _registry().values()}
+    partitions = _node_partitions()
+    machines = {k: v.get("name") for k, v in ((_rates() or {}).get("sites") or {}).items()}
     listed = []
     for n in nodes:
         row = {k.replace("-", "_"): n.get(k) for k in keep}
         joined = names.get(str(n.get("node-id")))
-        row.update(name=joined["site"] if joined else None, joined=bool(joined),
-                   residency=joined.get("residency") if joined else None,
+        part = None if joined else partitions.get(str(n.get("node-id")))
+        row.update(name=joined["site"] if joined else (f"site-{part}" if part is not None else None),
+                   joined=bool(joined), residency=joined.get("residency") if joined else None,
+                   machine=machines.get(str(part)) if part is not None else None,
                    removed=bool(joined and joined.get("removed")))
         listed.append(row)
     st = _elastic_state() or {}
+    rates = _rates() or {}
+    azure = {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person", "vm_minutes_today",
+                                    "budget_minutes_per_day", "vm_cost_today", "site_not_joined")} if st else None
+    if azure is not None:
+        azure["usd_per_hour"] = (rates.get("sites", {}).get("2") or {}).get("usd_per_hour")
     return {"sites": listed, "online": sum(1 for n in listed if n["status"] == "online"),
-            "azure_site": {k: st.get(k) for k in ("vm_power", "started_by_controller", "held_by_person",
-                                                  "vm_minutes_today", "budget_minutes_per_day",
-                                                  "vm_cost_today", "site_not_joined")} if st else None,
+            "azure_site": azure,
             "azure_events": _recent_events(5)}
 
 
@@ -777,7 +961,7 @@ def overview() -> dict:
             "note": "Costs are list prices before free tiers and credits."}
 
 
-@app.post("/runs/{name}/stop", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/runs/{name}/stop", status_code=202, dependencies=[Depends(require_operator)])
 def stop_run(name: str, request: Request) -> dict:
     request.state.audit = {"run": name, "action": "stop"}
     if not RUN_NAME.match(name):
@@ -865,7 +1049,7 @@ class SiteOperation(BaseModel):
     confirm: str = Field(description='must be "site2": a typed confirmation, as in the console')
 
 
-@app.post("/operations/site2", status_code=202, dependencies=[Depends(require_key)])
+@app.post("/operations/site2", status_code=202, dependencies=[Depends(require_operator)])
 def site2_operation(op: SiteOperation, request: Request) -> dict:
     """Leave a request for the elasticity controller, which owns the only Azure credential.
 
@@ -907,7 +1091,8 @@ class SpecSubmission(BaseModel):
 
 
 def _spec_public(stored: dict, full: bool = False) -> dict:
-    keys = ("hash", "status", "params", "update_bytes", "submitted_at", "decided_at", "submitted_by")
+    keys = ("hash", "status", "params", "update_bytes", "submitted_at", "decided_at", "submitted_by",
+            "decided_by")
     out = {k: stored.get(k) for k in keys}
     out.update(name=stored["spec"]["name"], input=stored["spec"]["input"], classes=stored["spec"]["classes"])
     if full:
@@ -926,7 +1111,7 @@ def submit_spec(sub: SpecSubmission, request: Request) -> dict:
     if existing is not None:
         return {**_spec_public(existing, full=True), "existing": True}
     stored = {**info, "status": "submitted", "submitted_at": round(time.time(), 3),
-              "submitted_by": request.headers.get("x-fedfleet-token-id"), "decided_at": None}
+              "submitted_by": _caller(request), "decided_at": None}
     SPECS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = SPECS_DIR / f"{info['hash']}.tmp"
     tmp.write_text(json.dumps(stored) + "\n")
@@ -953,7 +1138,7 @@ def get_spec(h: str) -> dict:
     return _spec_public(stored, full=True)
 
 
-@app.post("/specs/{h}/{decision}", dependencies=[Depends(require_key)])
+@app.post("/specs/{h}/{decision}", dependencies=[Depends(require_operator)])
 def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request) -> dict:
     request.state.audit = {"action": f"spec-{decision}", "spec": h}
     stored = _load_spec(h)
@@ -961,6 +1146,7 @@ def decide_spec(h: str, decision: Literal["approve", "reject"], request: Request
         raise HTTPException(404, "no such description")
     stored["status"] = "approved" if decision == "approve" else "rejected"
     stored["decided_at"] = round(time.time(), 3)
+    stored["decided_by"] = _caller(request)
     tmp = SPECS_DIR / f"{h}.tmp"
     tmp.write_text(json.dumps(stored) + "\n")
     tmp.replace(SPECS_DIR / f"{h}.json")
@@ -1039,7 +1225,7 @@ def request_join(req: JoinRequest, request: Request) -> dict:
     entry = {"id": jid, "site": req.site, "public_key": " ".join(req.public_key.split()[:2]),
              "fingerprint": fingerprint, "residency": req.residency, "contact": req.contact,
              "status": "pending", "requested_at": round(time.time(), 3),
-             "requested_by": request.headers.get("x-fedfleet-token-id")}
+             "requested_by": _caller(request)}
     _write_json(SITES_DIR / "joins" / f"{jid}.json", entry)
     return {k: entry[k] for k in ("id", "site", "fingerprint", "residency", "status")}
 
@@ -1049,7 +1235,7 @@ def list_joins() -> dict:
     out = [j for j in (_join(f.stem) for f in (SITES_DIR / "joins").glob("*.json")) if j]
     out.sort(key=lambda j: j.get("requested_at") or 0, reverse=True)
     keep = ("id", "site", "fingerprint", "residency", "contact", "status", "requested_at",
-            "decided_at", "node_id", "tailscale")
+            "requested_by", "decided_at", "decided_by", "node_id", "tailscale")
     return {"joins": [{k: j.get(k) for k in keep} for j in out]}
 
 
@@ -1094,7 +1280,7 @@ def _deployed_commit() -> str | None:
         return None
 
 
-@app.post("/joins/{jid}/{decision}", dependencies=[Depends(require_key)])
+@app.post("/joins/{jid}/{decision}", dependencies=[Depends(require_operator)])
 def decide_join(jid: str, decision: Literal["approve", "reject"], request: Request) -> dict:
     request.state.audit = {"action": f"join-{decision}", "join": jid}
     j = _join(jid)
@@ -1104,7 +1290,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
         raise HTTPException(409, f"this request is already {j['status']}")
     request.state.audit["site"] = j["site"]
     if decision == "reject":
-        j.update(status="rejected", decided_at=round(time.time(), 3))
+        j.update(status="rejected", decided_at=round(time.time(), 3), decided_by=_caller(request))
         _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
         return {"id": jid, "site": j["site"], "status": "rejected"}
     try:
@@ -1116,7 +1302,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
     node_id = _register_site_key(j["site"], j["public_key"])
     _flwr_invalidate()
     now = round(time.time(), 3)
-    j.update(status="approved", decided_at=now, node_id=node_id, tailscale=bool(ts))
+    j.update(status="approved", decided_at=now, decided_by=_caller(request), node_id=node_id, tailscale=bool(ts))
     _write_json(SITES_DIR / "joins" / f"{jid}.json", j)
     reg = _registry()
     reg[j["site"]] = {"site": j["site"], "node_id": node_id, "fingerprint": j["fingerprint"],
@@ -1142,7 +1328,7 @@ def decide_join(jid: str, decision: Literal["approve", "reject"], request: Reque
     return {"id": jid, "site": j["site"], "status": "approved", "node_id": node_id, "kit": kit, "note": note}
 
 
-@app.post("/sites/{name}/remove", dependencies=[Depends(require_key)])
+@app.post("/sites/{name}/remove", dependencies=[Depends(require_operator)])
 def remove_site(name: str, request: Request) -> dict:
     request.state.audit = {"action": "site-remove", "site": name}
     reg = _registry()

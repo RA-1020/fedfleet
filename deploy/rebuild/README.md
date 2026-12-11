@@ -114,7 +114,7 @@ sites, with a run started on Oracle and finished on the new machine. Run step by
 `verify`, the rest is listed below). Times are UTC.
 
 **Outage probe.** For the whole drill a loop on the Mac called `GET /status` through the public
-gateway every 5-6 s (under the gateway's limit of 20 requests a minute) and logged the HTTP status.
+gateway every 5-6 s (under the gateway's limit then, 20 requests a minute) and logged the HTTP status.
 
 **Before.** A 3-round run `mig` through the gateway on Oracle: 3/3 replies, 0.48025 / 0.4915 /
 0.497. Its checkpoint was in Blob at 11:00:35 and the state snapshot was forced, so the new machine

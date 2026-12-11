@@ -16,14 +16,19 @@ import argparse
 import json
 import time
 import urllib.error
+import sys
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _gateway_auth import gateway_headers  # noqa: E402
 
-def call(gw: str, token: str, method: str, path: str, body: dict | None = None) -> dict:
+
+def call(gw: str, token: dict, method: str, path: str, body: dict | None = None) -> dict:
+    """token: the sign-in headers (scripts/_gateway_auth.py)."""
     req = urllib.request.Request(gw.rstrip("/") + path, method=method,
                                  data=None if body is None else json.dumps(body).encode(),
-                                 headers={"User-Agent": "fedfleet-e9/1.0", "Authorization": f"Bearer {token}", "content-type": "application/json"})
+                                 headers={"User-Agent": "fedfleet-e9/1.0", **token, "content-type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=150) as r:
             return json.loads(r.read())
@@ -41,7 +46,7 @@ def main() -> None:
     p.add_argument("--tag", default=time.strftime("%d%b").lower())
     p.add_argument("--wait-minutes", type=float, default=20)
     a = p.parse_args()
-    token = Path(a.token_file).expanduser().read_text().strip()
+    token = gateway_headers(a.token_file)
     results = []
     for arm in a.arms.split(","):
         name = f"e9c-{a.tag}-{arm}"

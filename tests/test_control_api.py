@@ -597,3 +597,113 @@ def test_flwr_answers_are_shared_briefly_and_cleared_on_start():
     finally:
         api._flwr_json, api.FLWR_CACHE_S = orig, ttl
         api._flwr_invalidate()
+
+
+
+def test_roles_operator_member_system(tmp_path, monkeypatch):
+    def as_user(u):
+        return {**KEY, "X-FedFleet-User": u}
+    assert c.get("/whoami", headers=as_user("a@b.c")).json() == {"user": "a@b.c", "role": "operator",
+                                                                  "mode": "single-account"}
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps({"operators": ["Op@Example.com", "service:ci.access"]}))
+    monkeypatch.setattr(api, "ROLES_FILE", roles)
+    assert c.get("/whoami", headers=as_user("op@example.com")).json()["role"] == "operator"
+    assert c.get("/whoami", headers=as_user("service:ci.access")).json()["role"] == "operator"
+    assert c.get("/whoami", headers=as_user("member@example.com")).json() == {
+        "user": "member@example.com", "role": "member", "mode": "roles"}
+    assert c.get("/whoami", headers=KEY).json()["user"] == "system"          # local service, no gateway
+    member = as_user("member@example.com")
+    for method, path, body in (("post", "/runs", {"name": "m1"}), ("post", "/runs/m1/stop", None),
+                               ("post", "/operations/site2", {"action": "start", "confirm": "site2"}),
+                               ("post", "/specs/" + "a" * 64 + "/approve", None),
+                               ("post", "/joins/aaaaaaaaaaaaaaaa/approve", None),
+                               ("post", "/sites/x1/remove", None)):
+        r = getattr(c, method)(path, json=body, headers=member)
+        assert r.status_code == 403 and "operator role" in r.json()["detail"], (path, r.text)
+    assert c.get("/overview", headers=member).status_code == 200            # members see everything
+    r = c.post("/specs", json={"spec": {**MLP, "name": "by-member"}}, headers=member)
+    assert r.status_code == 201 and r.json()["submitted_by"] == "member@example.com"
+    h = r.json()["hash"]
+    r = c.post(f"/specs/{h}/approve", headers=as_user("op@example.com"))
+    assert r.status_code == 200 and r.json()["decided_by"] == "op@example.com"
+    assert c.post(f"/specs/{h}/reject", headers=KEY).json()["decided_by"] == "system"
+    # without the origin key the header counts for nothing
+    assert c.post("/runs", json={"name": "m2"}, headers={"X-FedFleet-User": "op@example.com"}).status_code == 401
+    audit = [json.loads(x) for x in (HOME / "audit.jsonl").read_text().splitlines()]
+    assert any(e["path"] == f"/specs/{h}/approve" and e["user"] == "op@example.com" for e in audit)
+    assert audit[-1]["path"] == "/runs" and audit[-1]["status"] == 401 and audit[-1]["user"] is None
+
+
+def test_run_metrics_by_round():
+    assert c.get("/metrics/fedfleet-runs-crash").status_code == 401
+    assert c.get("/metrics/nope", headers=KEY).status_code == 404
+    m = c.get("/metrics/fedfleet-runs-crash", headers=KEY).json()
+    rounds = m["rounds"]
+    assert [r["round"] for r in rounds] == [1, 2, 4]               # round 0 is the starting model
+    assert [r["resumed"] for r in rounds] == [False, False, True]  # the round after the resume is marked
+    assert rounds[0]["seconds"] == 29.326 and set(rounds[0]["sites"]) == {"site-0", "site-1", "site-2"}
+    totals = [r["cumulative_usd"] for r in rounds]
+    assert all(t is not None for t in totals) and totals == sorted(totals)
+    assert abs(totals[-1] - sum(r["total_usd"] for r in rounds)) < 1e-7
+    # a run in a sub-folder, as /runs names it
+    assert c.get("/metrics/fedfleet-runs-e9/a", headers=KEY).status_code == 200
+
+
+def test_alerts_from_prometheus():
+    rules = {"data": {"groups": [{"rules": [
+        {"type": "alerting", "name": "FedFleetServiceDown", "state": "inactive", "labels": {"severity": "critical"},
+         "annotations": {"summary": "{{ $labels.service }} is not running on the aggregator"}, "alerts": []},
+        {"type": "recording", "name": "ignored"},
+        {"type": "alerting", "name": "FedFleetCertDue", "state": "firing",
+         "annotations": {"summary": "Restart it", "description": "{{ $value | printf \"%.1f\" }} days left"},
+         "alerts": [{"state": "firing", "activeAt": "2026-12-10T08:00:00Z", "annotations": {"summary": "Restart it"}}]},
+    ]}]}}
+    saved = api._prometheus_rules
+    try:
+        api._prometheus_rules = lambda: rules
+        a = c.get("/alerts", headers=KEY).json()
+        assert a["firing"] == 1 and [x["name"] for x in a["alerts"]] == ["FedFleetCertDue", "FedFleetServiceDown"]
+        assert a["alerts"][1]["summary"] == "service is not running on the aggregator"
+        assert a["alerts"][0]["instances"][0]["since"] == "2026-12-10T08:00:00Z"
+        assert a["alerts"][0]["description"] == "days left"
+
+        def down():
+            raise OSError("connection refused")
+        api._prometheus_rules = down
+        assert c.get("/alerts", headers=KEY).status_code == 503
+    finally:
+        api._prometheus_rules = saved
+
+
+def test_sites_named_from_latest_round_and_rate_card():
+    orig = api._flwr_json
+    api._flwr_json = lambda *args: ({"nodes": [{"node-id": "300", "status": "online"}, {"node-id": "302", "status": "online"},
+                                               {"node-id": "9", "status": "offline"}]}
+                                    if args[0] == "supernode" else {"runs": []})
+    d = HOME / "fedfleet-runs-named"
+    d.mkdir()
+    (d / "rounds.jsonl").write_text(json.dumps({"round": 1, "timestamp": 3e9, "sites": [
+        {"site": 0, "node": 300}, {"site": 2, "node": 302}]}) + "\n")
+    try:
+        s = c.get("/sites", headers=KEY).json()
+        by_id = {x["node_id"]: x for x in s["sites"]}
+        assert by_id["300"]["name"] == "site-0" and by_id["300"]["machine"] == "mac-islamabad"
+        assert by_id["302"]["name"] == "site-2" and by_id["302"]["machine"].startswith("azure-b2s")
+        assert by_id["9"]["name"] is None and by_id["9"]["machine"] is None   # not in any recent round
+    finally:
+        api._flwr_json = orig
+
+
+def test_audit_shows_changes_to_operators_only(tmp_path, monkeypatch):
+    roles = tmp_path / "roles.json"
+    roles.write_text(json.dumps({"operators": ["op@example.com"]}))
+    monkeypatch.setattr(api, "ROLES_FILE", roles)
+    op, member = ({**KEY, "X-FedFleet-User": u} for u in ("op@example.com", "member@example.com"))
+    c.get("/overview", headers=op)                                     # a read: not listed
+    c.post("/runs/never-started/stop", headers=op)                     # a change: listed, whatever its outcome
+    assert c.get("/audit", headers=member).status_code == 403
+    entries = c.get("/audit", headers=op).json()["entries"]
+    assert entries and all(e["method"] != "GET" for e in entries)
+    assert entries[0]["path"] == "/runs/never-started/stop" and entries[0]["user"] == "op@example.com"
+    assert "client_ip" not in entries[0]

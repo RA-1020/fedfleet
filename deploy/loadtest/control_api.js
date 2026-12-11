@@ -1,6 +1,6 @@
 // Load test of the control API itself (task 15.3), run ON the aggregator by
 // scripts/loadtest_api.sh, against 127.0.0.1:8088 with the origin key (the gateway's per-caller
-// limit would otherwise stop any test from one address at 20 requests a minute).
+// limit would otherwise stop any test from one caller at 120 reads a minute).
 //
 // Read-only routes only: GET /status (70%) and GET /runs (30%); it never starts a run. Note that
 // GET /status asks systemd for the state of 7 services on every call, so it costs more than it looks.

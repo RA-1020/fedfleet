@@ -59,6 +59,8 @@ AGG_TS_IP="${AGG_TS_IP:-100.69.230.89}"     # aggregator's Tailscale address
 FLOWER_PORT="${FLOWER_PORT:-9092}"            # the port sites connect to
 GATEWAY="${GATEWAY:-https://fedfleet-gateway.fedfleet-ra.workers.dev}"
 TOKEN_FILE="${TOKEN_FILE:-$HOME/.fedfleet-api-token}"
+# shellcheck source=scripts/_gateway_auth.sh
+source "$(dirname "$0")/_gateway_auth.sh"
 
 usage() { sed -n '3,50p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 MODE="${1:-}"; NAME="${2:-}"
@@ -98,14 +100,16 @@ python3 -c "import sys; sys.exit(0 if float('$LOSS') <= 50 else 1)" || { echo "-
 [ "$MODE" = secagg-drop ] && { [ "$DROP_ROUND" -ge 1 ] && [ "$DROP_ROUND" -le "$ROUNDS" ] || { echo "--drop-round must be within the run's rounds"; exit 1; }; }
 [ "$WORKERS" -le 16 ] || { echo "--workers: at most 16"; exit 1; }
 [ "$MODE" = kill ] && [ "$YES" != 1 ] && { echo "kill stops the aggregator; add --yes to confirm"; exit 1; }
-[ -r "$TOKEN_FILE" ] || { echo "no API token at $TOKEN_FILE"; exit 1; }
+h0=$(mktemp); gateway_headers "$h0" || exit 1; rm -f "$h0"     # fail early without credentials
 
 now() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
 agg_now() { ssh "ubuntu@$AGG" 'date +%s.%N'; }
 post() {   # $1 = JSON body; prints the reply, fails unless a run was started
-  local out
-  out=$(curl -sS -X POST "$GATEWAY/runs" -H "Authorization: Bearer $(cat "$TOKEN_FILE")" \
+  local out h
+  h=$(mktemp); gateway_headers "$h"
+  out=$(curl -sS -X POST "$GATEWAY/runs" -H @"$h" \
         -H 'content-type: application/json' -H 'User-Agent: fedfleet-chaos/1.0' -d "$1")
+  rm -f "$h"
   echo "   $out"
   [[ "$out" == *'"run_id"'* ]]
 }

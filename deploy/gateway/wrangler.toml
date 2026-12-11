@@ -9,14 +9,30 @@ binding = "CONTROL_API"
 service_id = "01a1fdac-ecef-7c33-a2ef-daa387edcf25"
 remote = true
 
-# Writes (POST): 10 requests per minute per caller IP.
+# The console, served at /console/ by src/index.js. Build it before deploying:
+#   npm --prefix ../console ci && npm --prefix ../console run build
+[assets]
+directory = "../console/dist"
+binding = "ASSETS"
+run_worker_first = true
+
+# Writes (POST): 10 requests per minute per caller (signed-in person, token, or IP as a last resort).
 [[ratelimits]]
 name = "LIMITER"
 namespace_id = "1001"
 simple = { limit = 10, period = 60 }
 
-# Reads (GET): 120 requests per minute per caller IP, for the console's polling.
+# Reads (GET): 120 requests per minute per caller, for the console's polling.
 [[ratelimits]]
 name = "READ_LIMITER"
 namespace_id = "1002"
 simple = { limit = 120, period = 60 }
+
+# Cloudflare Access sign-in (src/access.js). Neither value below is confidential: the team's login domain and the Access
+# application's AUD tag, both shown when Access is enabled on this Worker. Uncomment and set them
+# to turn sign-in on; while they are unset the gateway uses the shared API_TOKEN as before.
+# During the switch-over, ALLOW_API_TOKEN = "1" lets the old token work alongside Access.
+# [vars]
+# TEAM_DOMAIN = "https://<team>.cloudflareaccess.com"
+# POLICY_AUD = "<application AUD tag>"
+# ALLOW_API_TOKEN = "1"

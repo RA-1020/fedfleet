@@ -141,7 +141,7 @@ def summarize(rows: list[dict], detail: bool = False, rates: dict | None = None,
         by_id = {id(r): c for r, c in costs}
         out["per_round"] = [{
             "round": r["round"], "global_acc": r.get("global_acc"), "global_loss": r.get("global_loss"),
-            "replied": r.get("nodes_replied"), "asked": r.get("nodes_asked"),
+            "replied": r.get("nodes_replied"), "asked": r.get("nodes_asked"), "bytes_up": r.get("bytes_up"),
             "wall_seconds": (by_id.get(id(r)) or {}).get("wall_seconds"),
             "provider_usd": (by_id.get(id(r)) or {}).get("provider_usd"),
             "customer_usd": (by_id.get(id(r)) or {}).get("customer_usd"),

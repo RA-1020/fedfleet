@@ -78,4 +78,94 @@ env.READ_LIMITER = { limit: async () => { readCalls++; return { success: false }
 assert.equal((await req("/overview", { headers: auth })).status, 429);
 assert.equal((await req("/runs/demo-1/stop", { method: "POST", headers: auth })).status, 202, "write limit is separate");
 assert.equal(readCalls, 1);
-console.log("ok gateway: routes, token, origin key, body limit, rate limit, tunnel failure, v2 routes, query, read/write limits");
+// ---------------------------------------------------------------- Cloudflare Access sign-in
+const { resetKeyCache, verifyAccessJwt } = await import("./src/access.js");
+const b64u = (bytes) => Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+const other = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+const pub = await crypto.subtle.exportKey("jwk", pair.publicKey);
+const TEAM = "https://fedfleet.cloudflareaccess.com", AUD = "aud-tag-1";
+async function mint(claims, { key = pair.privateKey, kid = "k1", alg = "RS256" } = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(Buffer.from(JSON.stringify({ alg, kid })));
+  const body = b64u(Buffer.from(JSON.stringify({ iss: TEAM, aud: [AUD], exp: now + 600, iat: now, ...claims })));
+  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${head}.${body}`));
+  return `${head}.${body}.${b64u(new Uint8Array(sig))}`;
+}
+let certFetches = 0;
+globalThis.fetch = async (u) => { certFetches++; assert.equal(u, `${TEAM}/cdn-cgi/access/certs`);
+  return new Response(JSON.stringify({ keys: [{ ...pub, kid: "k1" }] })); };
+resetKeyCache();
+const aenv = { ...env, TEAM_DOMAIN: TEAM + "/", POLICY_AUD: AUD, READ_LIMITER: undefined };
+env.CONTROL_API.fetch = async (u, init) => { calls.push({ u, init }); return new Response("{}", { status: 200 }); };
+const areq = (path, opts = {}) => worker.fetch(new Request("https://gw.example" + path, opts), aenv);
+
+let jwt = await mint({ email: "Rohaan@Example.com" });
+r = await areq("/overview", { headers: { "cf-access-jwt-assertion": jwt, "x-fedfleet-user": "forged@evil" } });
+assert.equal(r.status, 200);
+assert.equal(calls.at(-1).init.headers.get("x-fedfleet-user"), "rohaan@example.com", "verified email, lower-cased");
+assert.equal(calls.at(-1).init.headers.get("x-fedfleet-token-id"), null);
+await areq("/overview", { headers: { "cf-access-jwt-assertion": jwt } });
+assert.equal(certFetches, 1, "Access keys are cached");
+jwt = await mint({ common_name: "abc123.access" });
+await areq("/overview", { headers: { "cf-access-jwt-assertion": jwt } });
+assert.equal(calls.at(-1).init.headers.get("x-fedfleet-user"), "service:abc123.access");
+
+const refused = async (token, word) => {
+  const res = await areq("/overview", { headers: { "cf-access-jwt-assertion": token } });
+  assert.equal(res.status, 401, word);
+  assert.match((await res.json()).error, new RegExp(word));
+};
+await refused(await mint({ email: "a@b.c" }, { key: other.privateKey }), "bad signature");
+await refused(await mint({ email: "a@b.c", exp: Math.floor(Date.now() / 1000) - 3600 }), "expired");
+await refused(await mint({ email: "a@b.c", aud: ["someone-else"] }), "wrong audience");
+await refused(await mint({ email: "a@b.c", iss: "https://evil.cloudflareaccess.com" }), "wrong issuer");
+await refused(await mint({ email: "a@b.c" }, { kid: "k9" }), "unknown signing key");
+await refused(await mint({ email: "a@b.c" }, { alg: "HS256" }), "unexpected algorithm");
+await refused("not.a.jwt", "malformed");
+await refused(await mint({ sub: "nobody" }), "no identity");
+const before = calls.length;
+assert.equal((await areq("/overview", { headers: auth })).status, 401, "shared token refused once Access is on");
+assert.equal((await areq("/overview")).status, 401);
+aenv.ALLOW_API_TOKEN = "1";
+assert.equal((await areq("/overview", { headers: auth })).status, 200, "allowed during the switch-over");
+assert.match(calls.at(-1).init.headers.get("x-fedfleet-user"), /^token:[0-9a-f]{12}$/);
+assert.equal(calls.length, before + 1, "nothing refused reached the API");
+assert.equal((await verifyAccessJwt(await mint({ email: "x@y.z" }), aenv)).email, "x@y.z");
+// rate limit is per person
+const keys = [];
+aenv.LIMITER = { limit: async ({ key }) => { keys.push(key); return { success: true }; } };
+await areq("/runs/x/stop", { method: "POST", headers: { "cf-access-jwt-assertion": await mint({ email: "op@x.y" }) } });
+assert.equal(keys.at(-1), "op@x.y:POST");
+env.READ_LIMITER = undefined;
+assert.equal((await req("/whoami", { headers: auth })).status, 200);
+// console metrics and alerts
+for (const p of ["/metrics/fedfleet-runs-mig", "/metrics/fedfleet-runs-e9/full-lr0.0005", "/alerts", "/audit"]) {
+  assert.ok((await req(p, { headers: auth })).ok, p);
+  assert.equal(calls.at(-1).u, "http://127.0.0.1:8088" + p);
+}
+assert.equal((await req("/metrics", { headers: auth })).status, 404);
+assert.equal((await req("/alerts", { method: "POST", headers: auth })).status, 404);
+// the console: static files with their own headers, no sign-in check here (Access guards the hostname)
+const served = [];
+env.ASSETS = { fetch: async (r) => { served.push(new URL(r.url).pathname); return new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }); } };
+const beforeConsole = calls.length;
+r = await req("/console/");
+assert.equal(r.status, 200);
+assert.equal(served.at(-1), "/");
+assert.match(r.headers.get("content-security-policy"), /default-src 'self'/);
+assert.equal(r.headers.get("cache-control"), "no-cache");
+r = await req("/console/assets/index-abc.js");
+assert.equal(served.at(-1), "/assets/index-abc.js");
+assert.match(r.headers.get("cache-control"), /immutable/);
+assert.equal((await req("/console")).status, 301);
+assert.equal((await req("/console/", { method: "POST", body: "x" })).status, 405);
+const files = served.length;
+assert.equal((await req("/console/../status")).status, 401, "normalised to /status, which needs sign-in");
+assert.equal(served.length, files, "no console file for a path that leaves /console/");
+assert.equal(calls.length, beforeConsole, "console files never reach the control API");
+delete env.ASSETS;
+assert.equal((await req("/console/")).status, 404);
+console.log("ok gateway: console files, metrics and alerts routes, routes, token, origin key, body limit, rate limit, tunnel failure, v2 routes, query, read/write limits, Access sign-in");

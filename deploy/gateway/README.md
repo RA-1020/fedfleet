@@ -5,7 +5,9 @@ routes: `GET /healthz`, `GET /status`, `GET /runs`, `GET /runs/<name>`, `POST /r
 the console `POST /runs/<name>/stop`, `GET /tasks`, `GET /sites`, `GET /overview`,
 `GET /estimate` (the only route whose query string is passed on, and only letters, digits and
 `_=&.-`), `POST /operations/site2`, the model description routes (`/specs`, 12,000-byte bodies)
-and the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`). For each request it:
+the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`) and
+`GET /metrics/<run>`, `GET /alerts`, `GET /audit` for the console's Metrics and Operations pages.
+It also serves the console itself (below). For each API request it:
 
 1. checks `Authorization: Bearer <API_TOKEN>` (a Worker secret);
 2. applies a rate limit per caller IP: 10 writes (POST) a minute, and separately 120 reads
@@ -18,7 +20,22 @@ and the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remo
 Workers VPC was in beta (free on all plans) when this was built. Without a domain, a named
 public tunnel hostname is not possible, which is why the VPC binding is used.
 
-Tests: `node deploy/gateway/test.mjs` (fake binding and limiter).
+## The console
+
+The console (`deploy/console`) is static files served by this Worker under `/console/`, from
+Workers static assets (`[assets]` in `wrangler.toml`, `run_worker_first` so the Worker adds a
+strict content security policy and cache headers). The console and the API share one address,
+so the browser's calls are same-origin: Cloudflare Access signs the person in for both, its
+cookie goes with every call and the browser never holds a token. Console files never reach the
+control API. Without Access configured, the console loads but its calls are refused (401): it
+is meant to be used with per-person sign-in. Build it before every deploy:
+
+```
+npm --prefix deploy/console ci && npm --prefix deploy/console run build
+cd deploy/gateway && npx wrangler deploy
+```
+
+Tests: `node deploy/gateway/test.mjs` (fake binding, limiter and assets).
 
 Set-up, in order (details in the main plan doc):
 1. `npx wrangler tunnel create fedfleet-agg` (prints the tunnel id).
@@ -26,3 +43,26 @@ Set-up, in order (details in the main plan doc):
 3. `npx wrangler vpc service create fedfleet-control-api --type http --tunnel-id <id> --ipv4 127.0.0.1 --http-port 8088`,
    then put the printed service id into `wrangler.toml`.
 4. `npx wrangler deploy`, then `wrangler secret put ORIGIN_KEY` (piped from the VM) and `API_TOKEN`.
+
+## Sign-in with Cloudflare Access (per person)
+
+Without Access the gateway has one shared token. With it, every person signs in as themselves
+and the control API gives them a role:
+
+1. Cloudflare dashboard > Workers & Pages > fedfleet-gateway > Settings > Domains & Routes >
+   `workers.dev` > **Enable Cloudflare Access**. Allow the team's emails (one-time PIN or GitHub
+   login). Note the **team domain** and the **AUD tag** it shows.
+2. Put them in `wrangler.toml` `[vars]` (`TEAM_DOMAIN`, `POLICY_AUD`, and `ALLOW_API_TOKEN = "1"`
+   for the switch-over), then `npx wrangler deploy`. The gateway checks the Access JWT itself
+   (`src/access.js`: RS256 against the team's keys, issuer, audience, expiry), as Cloudflare's
+   docs require, and passes the verified email to the API as `X-FedFleet-User`.
+3. For scripts: Zero Trust > Access > Service credentials > create a service token, add it to
+   the Access policy (Service Auth), and save its id and secret on the Mac as
+   `~/.fedfleet-access-client-id` and `~/.fedfleet-access-client-secret` (mode 600). The
+   scripts send them (`scripts/_gateway_auth.sh`, `_gateway_auth.py`).
+4. On the aggregator, `/etc/fedfleet/roles.json` (mode 644, owner root):
+   `{"operators": ["you@example.com", "service:<service token client id>"]}`. Everyone else
+   who can sign in is a member (sees everything, submits model descriptions, asks to join).
+5. When everything works, remove `ALLOW_API_TOKEN` and redeploy: the shared token stops working.
+
+The rate limits then count per signed-in person, not per address.

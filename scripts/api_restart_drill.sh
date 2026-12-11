@@ -16,6 +16,8 @@ cd "$(dirname "$0")/.."
 AGG="${AGG:-fedfleet-agg}"
 GATEWAY="${GATEWAY:-https://fedfleet-gateway.fedfleet-ra.workers.dev}"
 TOKEN_FILE="${TOKEN_FILE:-$HOME/.fedfleet-api-token}"
+# shellcheck source=scripts/_gateway_auth.sh
+source "$(dirname "$0")/_gateway_auth.sh"
 
 NAME="${1:-}"; shift || true
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "usage: $0 <name> [--rounds 6] [--after 2]"; exit 1; }
@@ -29,12 +31,14 @@ while [ $# -gt 0 ]; do
 done
 for v in "$ROUNDS" "$AFTER"; do [[ "$v" =~ ^[0-9]+$ ]] || { echo "numbers only: $v"; exit 1; }; done
 [ "$AFTER" -lt "$ROUNDS" ] || { echo "--after must be below --rounds"; exit 1; }
-[ -r "$TOKEN_FILE" ] || { echo "no API token at $TOKEN_FILE"; exit 1; }
+gateway_headers "$(mktemp)" || exit 1      # fail early if there are no credentials
 
 gw() {   # $1 = method, $2 = path, [$3 = body]; prints "HTTP-code body"
+  local h; h=$(mktemp); gateway_headers "$h"
   curl -sS -o /tmp/fedfleet-drill-body -w '%{http_code}' -X "$1" "$GATEWAY$2" \
-    -H "Authorization: Bearer $(cat "$TOKEN_FILE")" -H 'content-type: application/json' \
+    -H @"$h" -H 'content-type: application/json' \
     -H 'User-Agent: fedfleet-drill/1.0' ${3:+-d "$3"} || echo 000
+  rm -f "$h"
   echo " $(head -c 300 /tmp/fedfleet-drill-body 2>/dev/null)"
 }
 rounds_logged() {
