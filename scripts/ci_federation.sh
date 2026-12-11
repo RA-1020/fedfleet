@@ -21,9 +21,24 @@ mkdir -p "$FLWR_HOME" "$WORK/logs" "$WORK/runs"
 printf '[superlink.ci]\naddress = "127.0.0.1:8000"\ninsecure = true\n' > "$FLWR_HOME/config.toml"
 
 pids=()
+# A process and everything it started (a SuperNode starts its own app processes).
+tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do tree "$c"; done; echo "$1"; }
 finish() {
   status=$?
-  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  # Stop politely, give it 15 s, then force. A SuperNode can hang while shutting down, and an
+  # unbounded `wait` then held the CI step open until the job's time limit after every check had
+  # passed (main, 11 Dec 2026, run 48761982897).
+  all=$(for p in "${pids[@]}"; do tree "$p"; done) || true
+  kill $all 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    alive=$(for p in $all; do if kill -0 "$p" 2>/dev/null; then echo "$p"; fi; done)
+    [ -z "$alive" ] && break
+    sleep 0.5
+  done
+  if [ -n "${alive:-}" ]; then
+    echo "== forcing stop of: $(ps -o comm= -p "$(echo $alive | tr ' ' ',')" 2>/dev/null | tr '\n' ' ')"
+    kill -9 $alive 2>/dev/null || true
+  fi
   wait 2>/dev/null || true
   if [ "$status" -ne 0 ]; then
     echo "== logs (last lines)"
