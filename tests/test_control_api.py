@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,6 +14,7 @@ os.environ["FEDFLEET_DIR"] = str(ROOT)
 os.environ["FEDFLEET_ORIGIN_KEY"] = "test-origin-key"
 os.environ["FEDFLEET_AUDIT"] = str(HOME / "audit.jsonl")
 os.environ["FEDFLEET_FLWR_CACHE_S"] = "0"     # every test sees its own fake flwr answers
+os.environ["FEDFLEET_FLWR_STALE_S"] = "0"     # and no stale answers either
 os.environ["FEDFLEET_FLWR_REFRESH_S"] = "0"   # no background refresher in tests (tested directly)
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "deploy" / "control_api"))
@@ -825,3 +827,76 @@ def test_service_states_one_call(monkeypatch):
         stdout = "active\n"                       # an answer that does not line up: unknown, not wrong
     monkeypatch.setattr(api.subprocess, "run", lambda cmd, **k: Short())
     assert api._service_states(["a", "b"]) == {"a": "unknown", "b": "unknown"}
+
+
+def test_flwr_many_requests_one_call(monkeypatch):
+    """12 Dec 2026 stress level: 100 users found the cache expired at once and each started its own
+    flwr process. Now one call is made and every request gets its answer."""
+    import threading as th
+    calls = []
+
+    def slow(*args):
+        calls.append(args)
+        time.sleep(0.3)
+        return {"runs": [{"run-id": "7", "status": "running"}]}
+    monkeypatch.setattr(api, "_flwr_json", slow)
+    monkeypatch.setattr(api, "FLWR_CACHE_S", 60.0)
+    api._flwr_invalidate()
+    got = []
+    ts = [th.Thread(target=lambda: got.append(api._flwr_cached("ls"))) for _ in range(30)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(calls) == 1 and len(got) == 30 and all(g["runs"][0]["run-id"] == "7" for g in got)
+    api._flwr_invalidate()
+
+
+def test_flwr_stale_answer_shown_while_one_refresh_runs(monkeypatch):
+    import threading as th
+    gate, calls = th.Event(), []
+
+    def slow(*args):
+        calls.append(args)
+        gate.wait(5)
+        return {"runs": [{"run-id": "new"}]}
+    monkeypatch.setattr(api, "_flwr_json", slow)
+    monkeypatch.setattr(api, "FLWR_CACHE_S", 15.0)
+    monkeypatch.setattr(api, "FLWR_STALE_S", 120.0)
+    api._flwr_invalidate()
+    with api._flwr_cache_lock:
+        api._flwr_cache[("ls",)] = (time.monotonic() - 30, {"runs": [{"run-id": "old"}]})
+    t0 = time.monotonic()
+    answers = [api._flwr_cached("ls")["runs"][0]["run-id"] for _ in range(10)]
+    assert answers == ["old"] * 10 and time.monotonic() - t0 < 1   # nobody waited
+    gate.set()
+    for _ in range(50):
+        if api._flwr_cached("ls")["runs"][0]["run-id"] == "new":
+            break
+        time.sleep(0.05)
+    assert len(calls) == 1 and api._flwr_cached("ls")["runs"][0]["run-id"] == "new"
+    api._flwr_invalidate()
+
+
+def test_flwr_failed_call_fails_its_waiters_and_fresh_still_asks(monkeypatch):
+    import threading as th
+    calls = []
+
+    def broken(*args):
+        calls.append(args)
+        time.sleep(0.2)
+        raise ValueError("flwr crashed")
+    monkeypatch.setattr(api, "_flwr_json", broken)
+    api._flwr_invalidate()
+    errors = []
+
+    def ask():
+        try:
+            api._flwr_cached("ls")
+        except Exception as e:
+            errors.append(type(e).__name__)
+    ts = [th.Thread(target=ask) for _ in range(5)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(calls) == 1 and len(errors) == 5 and ("ls",) not in api._flwr_inflight
+    monkeypatch.setattr(api, "_flwr_json", lambda *a: {"runs": []})
+    assert api._flwr_cached("ls", fresh=True) == {"runs": []}      # decisions always ask Flower
+    api._flwr_invalidate()
