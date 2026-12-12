@@ -9,7 +9,9 @@ the join routes (`/joins`, `/joins/<id>/approve|reject`, `/sites/<name>/remove`)
 `GET /metrics/<run>`, `GET /alerts`, `GET /audit` for the console's Metrics and Operations pages.
 It also serves the console itself (below). For each API request it:
 
-1. checks `Authorization: Bearer <API_TOKEN>` (a Worker secret);
+1. checks who is calling: the Cloudflare Access sign-in (a person, or the scripts' service
+   token; see "Sign-in with Cloudflare Access" below). Before Access it was a shared
+   `Authorization: Bearer <API_TOKEN>`; that token was retired on 12 Dec 2026;
 2. applies a rate limit per caller IP: 10 writes (POST) a minute, and separately 120 reads
    (GET) a minute so the console can poll `/overview` every few seconds;
 3. forwards to the control API through a **Workers VPC Service**: a Cloudflare Tunnel run by
@@ -87,5 +89,7 @@ and the control API gives them a role:
    `{"operators": ["you@example.com", "service:<service token client id>"]}`. Everyone else
    who can sign in is a member (sees everything, submits model descriptions, asks to join).
 5. When everything works, remove `ALLOW_API_TOKEN` and redeploy: the shared token stops working.
+   Then delete it: `npx wrangler secret delete API_TOKEN` and the laptop's `~/.fedfleet-api-token`
+   (done 12 Dec 2026; the gateway refused it from the Access switch-over the same day).
 
 The rate limits then count per signed-in person, not per address.
