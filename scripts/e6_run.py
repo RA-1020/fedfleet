@@ -161,8 +161,7 @@ def vm_minutes(events: list[dict], t0: float, t1: float) -> float:
 
 def experiment(a: argparse.Namespace) -> None:
     strategy, tag = a.strategy, a.tag
-    if not TOKEN_FILE.exists():
-        raise SystemExit(f"no API token at {TOKEN_FILE}")
+    gateway_headers(TOKEN_FILE)                   # stops here if there are no gateway credentials
     out = ROOT / "logs" / f"e6-{strategy}-{tag}.json"
     out.parent.mkdir(exist_ok=True)
     if out.exists():

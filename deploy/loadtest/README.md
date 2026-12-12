@@ -20,7 +20,6 @@ were measured); the gateway test checks that limit itself.
 
 ## Running
 
-    FEDFLEET_TOKEN="$(cat ~/.fedfleet-api-token)" k6 run deploy/loadtest/gateway.js     # laptop, before Access
     FEDFLEET_ACCESS_ID="$(cat ~/.fedfleet-access-client-id)" FEDFLEET_ACCESS_SECRET="$(cat ~/.fedfleet-access-client-secret)" \
       k6 run deploy/loadtest/gateway.js                                                 # laptop, with Access
     ~/fedfleet/scripts/loadtest_api.sh /tmp/k6-<version>-linux-arm64/k6 a               # aggregator

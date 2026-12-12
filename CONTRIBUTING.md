@@ -27,7 +27,7 @@ shellcheck --severity=warning scripts/*.sh deploy/*/*.sh
 
 ## Never commit
 
-Keys and certificates (`certificates/`, `keys/`), tokens (`~/.fedfleet-api-token`, the tunnel
+Keys and certificates (`certificates/`, `keys/`), tokens (the Access service token files `~/.fedfleet-access-client-id`/`-secret`, the tunnel
 token, the origin key, the Telegram token), Azure SAS URLs, the service principal, cloud
 passwords, Tailscale auth keys, data files and run folders. `.gitignore`, `.dockerignore` and the
 `secrets` check help, but they are not a substitute for looking at the diff.

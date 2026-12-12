@@ -1,8 +1,7 @@
 // Load test of the Cloudflare gateway (task 15.3), run from the operator's laptop:
 //
-//   Before Cloudflare Access:  FEDFLEET_TOKEN="$(cat ~/.fedfleet-api-token)" k6 run deploy/loadtest/gateway.js
-//   With Access:               FEDFLEET_ACCESS_ID="$(cat ~/.fedfleet-access-client-id)" \
-//                              FEDFLEET_ACCESS_SECRET="$(cat ~/.fedfleet-access-client-secret)" k6 run ...
+//   FEDFLEET_ACCESS_ID="$(cat ~/.fedfleet-access-client-id)" \
+//   FEDFLEET_ACCESS_SECRET="$(cat ~/.fedfleet-access-client-secret)" k6 run ...
 //
 // Read-only routes only (GET /status); it never starts a run. Two scenarios, one after the other:
 //   ratelimit  one caller, 3 requests a second for 60 s (180) with valid credentials. The gateway
