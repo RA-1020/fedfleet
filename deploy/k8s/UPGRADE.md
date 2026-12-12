@@ -205,3 +205,33 @@ same as the 30 Nov drill (chaos-site-b). Recovery was slower than on 30 Nov (Rea
 
 Not done: the k3s rollback (section 7) was not needed and stays unpractised. The archive
 `/root/k3s-server-before-v1.37.3.tgz` stays on fedfleet-vcn until the next upgrade.
+
+## 10. Found 12 Dec 2026: the v1.37.3 upgrade left a Helm job in a loop - FIXED (workaround)
+
+What was seen: the D3 load test's lowest level (2 console users) measured the aggregator at 78% CPU.
+With no load at all, `top` showed `k3s server` at 56% of a core on average since boot and a `helm`
+process at 83%; `kubectl get events -n kube-system` showed `job/helm-install-gateway-api-crd`
+completing, being suspended, resumed and re-run about every 9 seconds.
+
+Cause: a known bug in k3s v1.37.3+k3s1 (k3s-io/k3s#15097, #15100, #15101). Its klipper-helm image
+(`v0.14.0-build20261106`, the one in our events) passes `--force-conflicts` with server-side apply
+off, so the packaged `gateway-api-crd` chart fails every upgrade and helm-controller retries it
+for ever. It started with our upgrade of 8 Dec (section 9). The check in section 6 looked at nodes,
+pods and a round, not at CPU, so it was missed; add `vmstat 5 6` (idle above 80% with no run) to
+the checks after any upgrade.
+
+Workaround (12 Dec 2026, on fedfleet-vcn), as reported in k3s-io/k3s#15100:
+
+```bash
+sudo touch /var/lib/rancher/k3s/server/manifests/gateway-api-crd.yaml.skip
+sudo k3s kubectl -n kube-system patch helmchart gateway-api-crd --type=merge -p '{"spec":{"forceConflicts":false}}'
+```
+
+Result: no new job after the patch; idle CPU 80 to 90% with no load (it was 7 to 55%). The low
+level then measured 32% CPU on average (was 78%). Nothing is uninstalled: the Gateway API CRDs stay,
+and nothing in this cluster uses them.
+
+Undo it when upgrading to a k3s release with the fix (klipper-helm v0.14.1 or later; k3s
+v1.37.4-rc1 is the first build with it, a release candidate on 12 Dec): delete the `.skip` file,
+and after the upgrade check that the job runs once and stops. While the `.skip` file is there, k3s
+does not apply updates to that packaged chart.

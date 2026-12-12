@@ -15,6 +15,7 @@ os.environ["FEDFLEET_ORIGIN_KEY"] = "test-origin-key"
 os.environ["FEDFLEET_AUDIT"] = str(HOME / "audit.jsonl")
 os.environ["FEDFLEET_FLWR_CACHE_S"] = "0"     # every test sees its own fake flwr answers
 os.environ["FEDFLEET_FLWR_STALE_S"] = "0"     # and no stale answers either
+os.environ["FEDFLEET_SHARED_S"] = "0"        # and every request builds its own answer (shared answers tested directly)
 os.environ["FEDFLEET_FLWR_REFRESH_S"] = "0"   # no background refresher in tests (tested directly)
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "deploy" / "control_api"))
@@ -899,4 +900,47 @@ def test_flwr_failed_call_fails_its_waiters_and_fresh_still_asks(monkeypatch):
     assert len(calls) == 1 and len(errors) == 5 and ("ls",) not in api._flwr_inflight
     monkeypatch.setattr(api, "_flwr_json", lambda *a: {"runs": []})
     assert api._flwr_cached("ls", fresh=True) == {"runs": []}      # decisions always ask Flower
+    api._flwr_invalidate()
+
+
+def test_shared_answers_built_once_for_many_callers(monkeypatch):
+    import threading as th
+    builds = []
+
+    def slow_rules():
+        builds.append(1)
+        time.sleep(0.3)
+        return {"data": {"groups": []}}
+    monkeypatch.setattr(api, "_prometheus_rules", slow_rules)
+    monkeypatch.setattr(api, "SHARED_S", 2.0)
+    api._flwr_invalidate()
+    got = []
+    ts = [th.Thread(target=lambda: got.append(api.alerts())) for _ in range(50)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(builds) == 1 and len(got) == 50 and all(g == {"alerts": [], "firing": 0} for g in got)
+    api.alerts()
+    assert len(builds) == 1                       # still shared within 2 s
+    api._flwr_invalidate()                        # a run started or stopped: build afresh
+    api.alerts()
+    assert len(builds) == 2
+    api._flwr_invalidate()
+
+
+def test_shared_answers_never_keep_errors(monkeypatch):
+    from fastapi import HTTPException
+    calls = []
+
+    def down():
+        calls.append(1)
+        raise RuntimeError("prometheus down")
+    monkeypatch.setattr(api, "_prometheus_rules", down)
+    monkeypatch.setattr(api, "SHARED_S", 2.0)
+    api._flwr_invalidate()
+    for _ in range(3):
+        try:
+            api.alerts()
+        except HTTPException as e:
+            assert e.status_code == 503
+    assert len(calls) == 3 and "alerts" not in api._shared_cache and not api._shared_inflight
     api._flwr_invalidate()
