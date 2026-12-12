@@ -741,3 +741,17 @@ def test_unusable_roles_file_fails_closed(tmp_path, monkeypatch):
     finally:
         roles.chmod(0o644)
     assert c.get("/whoami", headers=op).json()["role"] == "operator"      # fixed: operator again
+
+
+def test_roles_folder_not_searchable_fails_closed(monkeypatch):
+    # The live aggregator's /etc/fedfleet was 0700 root: the API (user ubuntu) could not look inside,
+    # and Path.exists() raises PermissionError there instead of answering. Simulated here, so the
+    # test holds when it runs as root too.
+    class Unsearchable(type(api.ROLES_FILE)):
+        def exists(self, *a, **k):
+            raise PermissionError(13, "Permission denied", str(self))
+    monkeypatch.setattr(api, "ROLES_FILE", Unsearchable("/etc/fedfleet-test/roles.json"))
+    op = {**KEY, "X-FedFleet-User": "op@example.com"}
+    r = c.get("/whoami", headers=op)
+    assert r.status_code == 200 and r.json()["role"] == "member"       # no crash; no operator
+    assert c.post("/runs/x/stop", headers=op).status_code == 403
