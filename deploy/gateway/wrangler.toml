@@ -1,6 +1,8 @@
 name = "fedfleet-gateway"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+# No preview addresses (*-fedfleet-gateway...workers.dev): only the one Access protects.
+preview_urls = false
 
 # Workers VPC Service pointing at 127.0.0.1:8088 on the Oracle VM through its Cloudflare Tunnel.
 # Fill in the service id from `npx wrangler vpc service create ...` (see README).
@@ -28,11 +30,11 @@ name = "READ_LIMITER"
 namespace_id = "1002"
 simple = { limit = 120, period = 60 }
 
-# Cloudflare Access sign-in (src/access.js). Neither value below is confidential: the team's login domain and the Access
-# application's AUD tag, both shown when Access is enabled on this Worker. Uncomment and set them
-# to turn sign-in on; while they are unset the gateway uses the shared API_TOKEN as before.
-# During the switch-over, ALLOW_API_TOKEN = "1" lets the old token work alongside Access.
-# [vars]
-# TEAM_DOMAIN = "https://<team>.cloudflareaccess.com"
-# POLICY_AUD = "<application AUD tag>"
-# ALLOW_API_TOKEN = "1"
+# Cloudflare Access sign-in (src/access.js). Neither value is confidential: the team's login domain
+# and the Access application's AUD tag (application "FedFleet gateway", created through the API on
+# 12 Dec 2026 because the Zero Trust dashboard asks for a card; see README). With both set, the
+# gateway verifies the sign-in itself and the shared API_TOKEN is refused; ALLOW_API_TOKEN = "1"
+# would let it work alongside Access, which is not needed: scripts use the Access service token.
+[vars]
+TEAM_DOMAIN = "https://fedfleet-ra.cloudflareaccess.com"
+POLICY_AUD = "d2efcd313c2cfb2e86ee3b865475ae8840a544c9b3746cb546abb0ffd8074cab"  # pragma: allowlist secret (an Access AUD tag is public: it appears in every sign-in redirect)

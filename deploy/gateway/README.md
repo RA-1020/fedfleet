@@ -20,6 +20,28 @@ It also serves the console itself (below). For each API request it:
 Workers VPC was in beta (free on all plans) when this was built. Without a domain, a named
 public tunnel hostname is not possible, which is why the VPC binding is used.
 
+## How Cloudflare Access was set up (12 Dec 2026)
+
+The Zero Trust dashboard asks for a payment card even for the free plan, so Access was set up
+through Cloudflare's API instead, with a 7-day API token limited to three Access permissions
+(Organizations, Identity Providers and Groups; Apps and Policies; Service Tokens; all Edit). No
+card was entered. In order, all `POST https://api.cloudflare.com/client/v4/accounts/<account>`:
+
+1. `/access/organizations` with `{"name":"FedFleet","auth_domain":"fedfleet-ra.cloudflareaccess.com"}`.
+   This enables Access on the account (a read before it answered "Access is not enabled").
+2. `/access/identity_providers` with `{"name":"Email one-time PIN","type":"onetimepin","config":{}}`:
+   people sign in with a code sent to their email.
+3. `/access/service_tokens` with `{"name":"fedfleet-scripts","duration":"8760h"}`: the scripts'
+   token, written straight to `~/.fedfleet-access-client-id` and `~/.fedfleet-access-client-secret`
+   (mode 600) without being shown; expires 12 Dec 2027.
+4. `/access/apps`: a self-hosted application for `fedfleet-gateway.fedfleet-ra.workers.dev`
+   (session 24 h, only the one-time PIN), with two policies: allow the team's emails, and
+   non-identity for the service token. Its AUD tag and the team domain are in `wrangler.toml`.
+
+Who may sign in is the application's allow policy (change it with `PUT /access/apps/<id>` or in
+the Zero Trust dashboard); what they may do is `/etc/fedfleet/roles.json` on the aggregator.
+Preview addresses are turned off (`preview_urls = false`), so the protected address is the only one.
+
 ## The console
 
 The console (`deploy/console`) is static files served by this Worker under `/console/`, from
