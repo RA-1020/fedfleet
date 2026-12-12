@@ -1,0 +1,24 @@
+{
+  "kind": "d3",
+  "tag": "dec12",
+  "added_utc": "2026-12-12T17:25:05Z",
+  "git": {
+    "commit": "4d91afc",
+    "uncommitted_changes": false
+  },
+  "params": {},
+  "source": "scripts/d3_load.sh on the aggregator; scripts/d3_table.py",
+  "note": "D3 3.3 load levels, 12 Dec 2026: low/stress before fixes (14:36, 14:39); after k3s fix + #129 (14:59, 15:02); final with #130 (normal 15:44, peak 15:51, stress 15:28, low 15:58)",
+  "files": [
+    {
+      "name": "d3-dec12.json",
+      "bytes": 5864,
+      "sha256": "28c2e06eb8fd85b78612d9ee2c4f62090d1d720d1d04528bb1f1c1297ba75987"
+    },
+    {
+      "name": "d3-dec12.md",
+      "bytes": 1697,
+      "sha256": "43e88b6d203874b793d9221dba1cb124d4bad2d3a61c2da015158088374ef799"
+    }
+  ]
+}
