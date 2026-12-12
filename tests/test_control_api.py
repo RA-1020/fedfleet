@@ -787,7 +787,7 @@ def test_flwr_refresher_idle_and_stale_refresh_discarded(monkeypatch):
     monkeypatch.setattr(api, "_flwr_json", fake)
     monkeypatch.setattr(api, "FLWR_CACHE_S", 60.0)
     api._flwr_invalidate()
-    monkeypatch.setattr(api, "_last_read", 0.0)
+    monkeypatch.setattr(api, "_last_read", float("-inf"))
     api._flwr_refresh_once()
     assert asked == []                            # nobody reading: no work for the aggregator
     api._flwr_cached("ls")                        # a read: counts as someone looking

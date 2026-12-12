@@ -443,7 +443,7 @@ READ_ACTIVE_S = 60
 _flwr_cache: dict[tuple, tuple[float, dict]] = {}
 _flwr_cache_lock = threading.Lock()
 _flwr_gen = 0
-_last_read = 0.0
+_last_read = float("-inf")   # monotonic time; never read yet (0 would count as "recent" just after boot)
 
 
 def _flwr_store(args: tuple, value: dict, gen: int) -> None:
