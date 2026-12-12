@@ -243,15 +243,23 @@ On the new site (Python 3.11+, FedFleet installed at the commit the kit names, T
 ```bash
 python -m fedfleet.site_cli init --name hospital-a        # makes this site's key pair; prints the public key
 ```
-The site owner pastes the public key into the console's join form (`POST /joins`, with the
-site's data residency). The operator approves (`POST /joins/<id>/approve`); the control API
-registers the key with Flower and returns a startup kit, once. Then, on the site:
+It also prints the key's fingerprint. The site owner sends the public key to a FedFleet
+operator, who adds the site in the console (Sites, Add a site: `POST /joins`, with the site's data
+residency) and is shown the key's fingerprint. The operator asks the owner to read out the
+fingerprint from `python -m fedfleet.site_cli public-key` and approves only if they match
+(`POST /joins/<id>/approve`): a key swapped on the way would otherwise take the site's place. The
+control API registers the key with Flower and returns a startup kit, once. Then, on the site:
 ```bash
 python -m fedfleet.site_cli setup --kit kit.json           # checks the kit is for this key
 sudo tailscale up --auth-key=... --advertise-tags=tag:guest-site,tag:residency-apac --hostname=fedfleet-hospital-a
 ~/.fedfleet-site/run-site.sh                               # the site, with its own key and policy
 python -m fedfleet.site_cli add-dataset ...; ... approve ... # its data and the models it accepts
 ```
+Removing a site (Sites, Remove: `POST /sites/<name>/remove`) unregisters its key, so it can no
+longer connect as a site; remove its machine (`fedfleet-<site>`) from the tailnet in Tailscale's
+admin console too. That stays manual on purpose: deleting devices automatically would need a
+Tailscale credential allowed to delete any device, the aggregator included.
+
 What a joined site can reach: the aggregator's site port only (`tag:guest-site` opens nothing;
 its residency tag opens port 9092 on aggregators in its region; the tailnet policy's tests say
 so). A joined site trains only described models on its own datasets (no `partition-id`); the

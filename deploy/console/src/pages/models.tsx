@@ -22,7 +22,7 @@ function SpecStatus({ s }: { s: SpecSummary["status"] }) {
 }
 
 export function ModelsPage() {
-  const { data: specs, error, reload } = useData(api.specs, 15000)
+  const { data: specs, error, reload } = useData(api.specs, 15000, [], "specs")
   const me = useMe()
   const act = useAction()
   const [sel, setSel] = React.useState(0)

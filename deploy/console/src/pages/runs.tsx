@@ -13,7 +13,7 @@ import { useAction, useData } from "@/lib/use-data"
 import { RunsTable } from "./overview"
 
 export function RunsPage() {
-  const { data: o, error } = useData(api.overview, 5000)
+  const { data: o, error } = useData(api.overview, 5000, [], "overview")
   const me = useMe()
   return (
     <>
@@ -28,7 +28,7 @@ export function RunsPage() {
 export function RunPage() {
   const { name: id = "" } = useParams()
   const name = shortName(id)
-  const { data, error, reload } = useData(() => api.run(id), 5000, [id])
+  const { data, error, reload } = useData(() => api.run(id), 5000, [], `run:${id}`)
   const me = useMe()
   const stop = useAction()
   const r = data?.run, rounds = data?.rounds ?? []

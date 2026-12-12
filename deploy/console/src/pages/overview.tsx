@@ -10,7 +10,7 @@ import { api, isOperator, runLink, useMe, type RunSummary } from "@/lib/api"
 import { useData } from "@/lib/use-data"
 
 export function OverviewPage() {
-  const { data: o, error } = useData(api.overview, 5000)
+  const { data: o, error } = useData(api.overview, 5000, [], "overview")
   const me = useMe()
   const online = o?.sites.filter((s) => s.status === "online").length ?? 0
   const shown = o?.live ?? o?.latest ?? null

@@ -68,6 +68,7 @@ Costs are list prices before free tiers and credits, from deploy/rates.toml.
 """
 from __future__ import annotations
 
+import contextlib
 import hmac
 import json
 import os
@@ -98,7 +99,14 @@ from fedfleet.spec import SpecError, check as check_spec  # noqa: E402  (no PyTo
 from fedfleet.tasks import DEFAULT_TASK, TASKS, catalog  # noqa: E402  (no PyTorch import)
 from fedfleet_report import parse_rows, summarize  # noqa: E402
 
-app = FastAPI(title="FedFleet control API", version="0.2.0",
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    if FLWR_REFRESH_S > 0:
+        threading.Thread(target=_flwr_refresher, name="flwr-refresh", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="FedFleet control API", version="0.2.0", lifespan=_lifespan,
               description="Status, sites, tasks, runs and cost of the FedFleet federation; starts and "
                           "stops runs.")
 
@@ -237,10 +245,44 @@ def _run_files() -> dict[str, Path]:
 
 
 def _summary(name: str, path: Path, detail: bool = False) -> dict:
-    rows, bad = parse_rows(path.read_text(errors="replace"))
+    rows, bad = _rows(path)
     rates = _rates()
     out = summarize(rows, detail=detail, rates=rates, costing=run_costs if rates else None)
     return {"run": name, "bad_lines": bad, **out}
+
+
+# Run files are read on every console refresh (about 150 of them on the live aggregator), but a
+# finished run's file never changes: parsed rows are kept until the file's size or modification
+# time changes. Callers must not modify the rows they get (none do).
+_rows_cache: dict[str, tuple[int, int, list, int]] = {}
+_rows_lock = threading.Lock()
+
+
+def _rows(path: Path) -> tuple[list[dict], int]:
+    try:
+        st = path.stat()
+    except OSError:
+        return [], 0
+    with _rows_lock:
+        hit = _rows_cache.get(str(path))
+        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return hit[2], hit[3]
+    rows, bad = parse_rows(path.read_text(errors="replace"))
+    with _rows_lock:
+        _rows_cache[str(path)] = (st.st_mtime_ns, st.st_size, rows, bad)
+    return rows, bad
+
+
+def _service_states(names: list[str]) -> dict[str, str]:
+    """systemctl is-active for every name in one call (it prints one line per unit, in order)."""
+    try:
+        r = subprocess.run(["systemctl", "is-active", *names], capture_output=True, text=True, timeout=5)
+        states = r.stdout.split()
+        if len(states) == len(names):
+            return dict(zip(names, states))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return {n: "unknown" for n in names}
 
 
 def _service_state(name: str) -> str:
@@ -269,7 +311,7 @@ def status() -> dict:
     latest = max(runs.items(), key=lambda kv: kv[1].stat().st_mtime, default=None)
     last = None
     if latest:
-        rows, _ = parse_rows(latest[1].read_text(errors="replace"))
+        rows, _ = _rows(latest[1])
         train = [r for r in rows if isinstance(r.get("round"), int) and r["round"] >= 1]
         last = {"run": latest[0], "round": None}
         if train:
@@ -294,7 +336,7 @@ def status() -> dict:
                                           "budget_minutes_per_day", "last_action")}
     except (OSError, json.JSONDecodeError):
         pass
-    return {"services": {s: _service_state(s) for s in SERVICES}, "runs": len(runs), "latest_round": last,
+    return {"services": _service_states(list(SERVICES)), "runs": len(runs), "latest_round": last,
             "queue": queue, "elastic": elastic,
             "note": "Costs are list prices before free tiers and credits."}
 
@@ -389,35 +431,71 @@ def _flwr_json(*args: str) -> dict:
     return json.loads(r.stdout)
 
 
-# Each flwr call starts a Python process (about 1 s of CPU on a small VM). The console polls
-# every few seconds, possibly from several tabs, and the aggregator also trains, so the run and
-# site lists are shared between requests for FLWR_CACHE_S. Anything that decides whether a run
-# may start or stop asks Flower afresh, and starting or stopping a run clears the cache.
-FLWR_CACHE_S = float(os.environ.get("FEDFLEET_FLWR_CACHE_S", "5"))
+# Each flwr call starts a Python process (1 to 1.5 s on the Oracle A1), and /overview needs two
+# (runs and sites): 3.5 s per refresh, measured live on 12 Dec 2026. So while anyone is reading
+# (a request in the last READ_ACTIVE_S), a background thread keeps both answers at most
+# FLWR_REFRESH_S old and requests never wait for Flower. Anything that decides whether a run may
+# start or stop asks Flower afresh; starting or stopping a run clears the cache, and a refresh
+# that began before the clear is thrown away (_flwr_gen), so a new run is never shown missing.
+FLWR_CACHE_S = float(os.environ.get("FEDFLEET_FLWR_CACHE_S", "15"))
+FLWR_REFRESH_S = float(os.environ.get("FEDFLEET_FLWR_REFRESH_S", "10"))    # 0: no background refresh
+READ_ACTIVE_S = 60
 _flwr_cache: dict[tuple, tuple[float, dict]] = {}
 _flwr_cache_lock = threading.Lock()
+_flwr_gen = 0
+_last_read = 0.0
+
+
+def _flwr_store(args: tuple, value: dict, gen: int) -> None:
+    with _flwr_cache_lock:
+        if gen == _flwr_gen:
+            _flwr_cache[args] = (time.monotonic(), value)
 
 
 def _flwr_cached(*args: str, fresh: bool = False) -> dict:
+    global _last_read
     now = time.monotonic()
     with _flwr_cache_lock:
+        _last_read = now
         hit = _flwr_cache.get(args)
         if hit and not fresh and now - hit[0] < FLWR_CACHE_S:
             return hit[1]
+        gen = _flwr_gen
     value = _flwr_json(*args)               # errors are raised, never cached
-    with _flwr_cache_lock:
-        _flwr_cache[args] = (time.monotonic(), value)
+    _flwr_store(args, value, gen)
     return value
 
 
 def _flwr_invalidate() -> None:
+    global _flwr_gen
     with _flwr_cache_lock:
         _flwr_cache.clear()
+        _flwr_gen += 1
 
 
-def _online_sites() -> int:
+def _flwr_refresh_once() -> None:
+    """Refresh the run and site lists if someone has read recently (no work when nobody looks)."""
+    with _flwr_cache_lock:
+        idle = time.monotonic() - _last_read > READ_ACTIVE_S
+        gen = _flwr_gen
+    if idle:
+        return
+    for args in (("ls",), ("supernode", "ls")):
+        try:
+            _flwr_store(args, _flwr_json(*args), gen)
+        except Exception:
+            pass                            # the next request asks Flower itself
+
+
+def _flwr_refresher() -> None:
+    while True:
+        time.sleep(FLWR_REFRESH_S)
+        _flwr_refresh_once()
+
+
+def _online_sites(fresh: bool = False) -> int:
     """Sites the aggregator lists as online (current heartbeat)."""
-    nodes = _flwr_cached("supernode", "ls").get("nodes", [])
+    nodes = _flwr_cached("supernode", "ls", fresh=fresh).get("nodes", [])
     return sum(1 for n in nodes if n.get("status") == "online")
 
 
@@ -651,7 +729,7 @@ def _start_run(req: RunRequest, request: Request) -> dict:
     except Exception:
         raise HTTPException(503, "could not check for a run in progress (flwr ls)")
     try:
-        online = _online_sites()
+        online = _online_sites(fresh=True)
     except Exception:
         raise HTTPException(503, "could not read the list of sites from the aggregator (flwr supernode ls)")
     if busy and not (req.queue_if_busy or req.wait_for_sites):
@@ -737,16 +815,9 @@ def _elastic_state() -> dict | None:
 def _last_settings(path: Path) -> dict:
     """Task and settings of a run's latest round, for the console's run list."""
     last = {}
-    try:
-        for line in path.read_text(errors="replace").splitlines():
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row.get("round"), int) and row["round"] >= 1:
-                last = row
-    except OSError:
-        pass
+    for row in _rows(path)[0]:
+        if isinstance(row.get("round"), int) and row["round"] >= 1:
+            last = row
     dp = last.get("dp") or None
     return {"task": last.get("task") or DEFAULT_TASK, "mode": last.get("mode"),
             "compression": last.get("compression"), "secagg": "secagg" in last,
@@ -767,7 +838,9 @@ def _run_state(folder: Path, flwr_runs: dict | None) -> dict:
     if flwr_runs is None:
         return {"state": "unknown", "run_id": rid, "stoppable": False}
     st = flwr_runs.get(rid) or {}
-    status = st.get("status") or "unknown"
+    # Flower answered but has no such run: it ran on another aggregator and its folder was copied
+    # here (the 13.4 migration drill), so it is over; this aggregator cannot stop or resume it.
+    status = st.get("status") or ("finished:elsewhere" if rid else "unknown")
     active = status.split(":")[0] in ACTIVE
     req = info.get("request") or {}
     return {"state": status, "run_id": rid, "details": st.get("details") or None,
@@ -809,7 +882,7 @@ def run_metrics(name: str) -> dict:
     path = _run_files().get(name)
     if path is None:
         raise HTTPException(404, "no such run")
-    rows, bad = parse_rows(path.read_text(errors="replace"))
+    rows, bad = _rows(path)
     rates = _rates()
     computed = {id(r): c for r, c in run_costs(rows, rates)} if rates else {}
     out, total, resumed = [], 0.0, False
@@ -928,7 +1001,7 @@ def _node_partitions() -> dict[str, int]:
     (each round row lists the sites that replied with both). Joined sites have no partition."""
     runs = sorted(_run_files().values(), key=lambda p: p.stat().st_mtime, reverse=True)
     for path in runs[:10]:
-        rows, _ = parse_rows(path.read_text(errors="replace"))
+        rows, _ = _rows(path)
         for row in reversed(rows):
             found = {str(s["node"]): int(s["site"]) for s in row.get("sites") or []
                      if s.get("node") is not None and s.get("site") is not None}
@@ -1048,7 +1121,7 @@ def estimate(task: str = DEFAULT_TASK, rounds: int = 5, min_nodes: int = 3, head
     rates = _rates()
     secs, up, cost, runs_used = [], [], [], set()
     for name, path in _run_files().items():
-        rows, _ = parse_rows(path.read_text(errors="replace"))
+        rows, _ = _rows(path)
         costed = {id(r): c for r, c in run_costs(rows, rates)} if rates else {}
         for r in rows:
             if not (isinstance(r.get("round"), int) and r["round"] >= 1 and r.get("aggregated", True)):

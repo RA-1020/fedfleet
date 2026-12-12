@@ -221,12 +221,18 @@ export const live: Backend = {
     const d = await post(`/specs/${hash}/${decision}`)
     return `${d.name ?? "Model"} ${decision === "approve" ? "approved" : "rejected"}`
   },
+  // An operator adds a site on its owner's behalf: the owner sends the public key that
+  // `site_cli init` printed, and the fingerprint is checked with them before approving.
+  addSite: async (j) => {
+    const d = await post("/joins", { site: j.site, public_key: j.publicKey, residency: j.residency, contact: j.contact })
+    return { id: d.id, site: d.site, fingerprint: d.fingerprint }
+  },
   decideJoin: async (id, decision) => {
     const d = await post(`/joins/${id}/${decision}`)
     return { message: `${d.site} ${decision === "approve" ? "approved" : "rejected"}`, kit: d.kit }
   },
   removeSite: async (name) => {
     await post(`/sites/${name}/remove`)
-    return `${name} removed: it can no longer connect`
+    return `${name} removed: its key can no longer connect. Also remove its machine, fedfleet-${name}, in Tailscale's admin console (Machines).`
   },
 }
