@@ -40,7 +40,7 @@ const clock = (t: number) => {
 }
 
 export function OperationsPage() {
-  const { data: o, error, reload } = useData(api.overview, 5000)
+  const { data: o, error, reload } = useData(api.overview, 5000, [], "overview")
   const me = useMe()
   const operator = isOperator(me)
   const { data: audit, error: auditError } = useData(() => (operator ? api.audit() : Promise.resolve(null)), 15000, [operator])

@@ -13,6 +13,7 @@ os.environ["FEDFLEET_DIR"] = str(ROOT)
 os.environ["FEDFLEET_ORIGIN_KEY"] = "test-origin-key"
 os.environ["FEDFLEET_AUDIT"] = str(HOME / "audit.jsonl")
 os.environ["FEDFLEET_FLWR_CACHE_S"] = "0"     # every test sees its own fake flwr answers
+os.environ["FEDFLEET_FLWR_REFRESH_S"] = "0"   # no background refresher in tests (tested directly)
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "deploy" / "control_api"))
 from test_cost import ROWS  # noqa: E402
@@ -27,7 +28,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 c = TestClient(api.app)
 # No aggregator in tests: three sites online and no run in progress, unless a test says otherwise.
-api._online_sites = lambda: 3
+api._online_sites = lambda fresh=False: 3
 api._run_active = lambda run_id: False
 api._flwr_json = lambda *args: {"runs": [], "nodes": []}       # no run in progress
 KEY = {"X-FedFleet-Origin-Key": "test-origin-key"}
@@ -233,13 +234,13 @@ def test_busy_run_and_too_few_sites_refused():
         assert r.status_code == 409 and "still in progress" in r.json()["detail"], r.text
     finally:
         api._run_active = lambda run_id: False
-    api._online_sites = lambda: 2
+    api._online_sites = lambda fresh=False: 2
     try:
         r = c.post("/runs", json={"name": "needs-three", "min_nodes": 3}, headers=KEY)
         assert r.status_code == 409 and "only 2 site(s) online" in r.json()["detail"], r.text
         assert not (HOME / "fedfleet-runs-needs-three").exists()
     finally:
-        api._online_sites = lambda: 3
+        api._online_sites = lambda fresh=False: 3
     orig = api.subprocess.run
     api.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "Successfully started run 55\n", "")
     try:
@@ -300,7 +301,7 @@ def test_second_run_request_while_one_is_in_progress_is_refused():
 
 
 def test_wait_for_sites_queues_the_run():
-    api._online_sites = lambda: 2
+    api._online_sites = lambda fresh=False: 2
     try:
         r = c.post("/runs", json={"name": "elastic-q", "min_nodes": 3, "wait_for_sites": True}, headers=KEY)
         assert r.status_code == 202 and r.json()["queued"] is True and r.json()["needed"] == 3
@@ -311,7 +312,7 @@ def test_wait_for_sites_queues_the_run():
         assert c.post("/runs", json={"name": "no-wait", "min_nodes": 3}, headers=KEY).status_code == 409
         assert [q["run"] for q in c.get("/status", headers=KEY).json()["queue"]] == ["elastic-q"]
     finally:
-        api._online_sites = lambda: 3
+        api._online_sites = lambda fresh=False: 3
 
 
 def test_chaos_secagg_drop_field():
@@ -755,3 +756,72 @@ def test_roles_folder_not_searchable_fails_closed(monkeypatch):
     r = c.get("/whoami", headers=op)
     assert r.status_code == 200 and r.json()["role"] == "member"       # no crash; no operator
     assert c.post("/runs/x/stop", headers=op).status_code == 403
+
+
+def test_run_files_parsed_once_until_they_change(monkeypatch):
+    calls = []
+    real = api.parse_rows
+    monkeypatch.setattr(api, "parse_rows", lambda text: (calls.append(1), real(text))[1])
+    api._rows_cache.clear()
+    c.get("/overview", headers=KEY)
+    first = len(calls)
+    assert first > 0
+    c.get("/overview", headers=KEY)
+    assert len(calls) == first                    # nothing changed: nothing parsed again
+    f = HOME / "fedfleet-runs-crash" / "rounds.jsonl"
+    with f.open("a") as out:
+        out.write('{"round": 99, "timestamp": 1}\n')
+    try:
+        c.get("/overview", headers=KEY)
+        assert len(calls) == first + 1            # only the changed file
+    finally:
+        f.write_text("".join(f.read_text().splitlines(keepends=True)[:-1]))
+
+
+def test_flwr_refresher_idle_and_stale_refresh_discarded(monkeypatch):
+    asked = []
+
+    def fake(*args):
+        asked.append(args)
+        return {"runs": [{"run-id": "1", "status": "running"}], "nodes": []}
+    monkeypatch.setattr(api, "_flwr_json", fake)
+    monkeypatch.setattr(api, "FLWR_CACHE_S", 60.0)
+    api._flwr_invalidate()
+    monkeypatch.setattr(api, "_last_read", 0.0)
+    api._flwr_refresh_once()
+    assert asked == []                            # nobody reading: no work for the aggregator
+    api._flwr_cached("ls")                        # a read: counts as someone looking
+    asked.clear()
+    api._flwr_refresh_once()
+    assert asked == [("ls",), ("supernode", "ls")]
+    # A refresh that started before a run was started must not put back the old answer.
+    gen = api._flwr_gen
+    api._flwr_invalidate()                        # the run started meanwhile
+    api._flwr_store(("ls",), {"runs": []}, gen)   # the refresh finishes late
+    assert ("ls",) not in api._flwr_cache
+    api._flwr_invalidate()
+
+
+def test_run_unknown_to_flower_finished_elsewhere():
+    d = HOME / "fedfleet-runs-moved"
+    d.mkdir()
+    (d / "rounds.jsonl").write_text(json.dumps({"round": 1, "timestamp": 4e9, "global_acc": 0.5}) + "\n")
+    (d / "active_run.json").write_text(json.dumps({"run_id": "999", "request": {"rounds": 1}}))
+    runs = {r["run"]: r for r in c.get("/overview", headers=KEY).json()["runs"]}
+    assert runs["fedfleet-runs-moved"]["state"] == "finished:elsewhere"
+    assert runs["fedfleet-runs-moved"]["stoppable"] is False
+
+
+def test_service_states_one_call(monkeypatch):
+    seen = []
+
+    class R:
+        stdout = "active\ninactive\nactive\n"
+    monkeypatch.setattr(api.subprocess, "run", lambda cmd, **k: (seen.append(cmd), R())[1])
+    assert api._service_states(["a", "b", "c"]) == {"a": "active", "b": "inactive", "c": "active"}
+    assert seen == [["systemctl", "is-active", "a", "b", "c"]]
+
+    class Short:
+        stdout = "active\n"                       # an answer that does not line up: unknown, not wrong
+    monkeypatch.setattr(api.subprocess, "run", lambda cmd, **k: Short())
+    assert api._service_states(["a", "b"]) == {"a": "unknown", "b": "unknown"}

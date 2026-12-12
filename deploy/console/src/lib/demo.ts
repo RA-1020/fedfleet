@@ -159,6 +159,7 @@ export const demo: Backend = {
   site2: (a) => wait(a === "stop" ? "Deallocation requested (sample)" : "Start requested (sample)", 400),
   submitSpec: () => wait("Model submitted (sample)", 400),
   decideSpec: (_h, d) => wait(d === "approve" ? "Model approved (sample)" : "Model rejected (sample)", 400),
+  addSite: (j) => wait({ id: "bbbbbbbbbbbbbbbb", site: j.site, fingerprint: "SHA256:sample-fingerprint" }, 400),
   decideJoin: (_id, d) => wait(d === "approve" ? { message: "hospital-a approved (sample)", kit: { sample: true } } : { message: "hospital-a rejected (sample)" }, 400),
   removeSite: (n) => wait(`${n} removed (sample)`, 400),
 }

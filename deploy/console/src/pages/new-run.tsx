@@ -51,9 +51,9 @@ function Field({ id, label, children }: { id?: string; label: string; children: 
 export function NewRunPage() {
   const nav = useNavigate()
   const me = useMe()
-  const { data: tasks } = useData(api.tasks)
-  const { data: specs } = useData(api.specs)
-  const { data: o } = useData(api.overview, 10000)
+  const { data: tasks } = useData(api.tasks, undefined, [], "tasks")
+  const { data: specs } = useData(api.specs, undefined, [], "specs")
+  const { data: o } = useData(api.overview, 10000, [], "overview")
   const approved = (specs ?? []).filter((x) => x.status === "approved")
   const [name, setName] = React.useState("run-1")
   const [task, setTask] = React.useState("radioml-vit")

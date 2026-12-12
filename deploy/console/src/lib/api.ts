@@ -142,6 +142,7 @@ export interface Backend {
   site2(action: "start" | "stop"): Promise<string>
   submitSpec(json: string): Promise<string>
   decideSpec(hash: string, decision: "approve" | "reject"): Promise<string>
+  addSite(j: { site: string; publicKey: string; residency: "apac" | "eu"; contact: string }): Promise<{ id: string; site: string; fingerprint: string }>
   decideJoin(id: string, decision: "approve" | "reject"): Promise<{ message: string; kit?: unknown }>
   removeSite(name: string): Promise<string>
 }

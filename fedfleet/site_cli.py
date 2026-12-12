@@ -15,8 +15,9 @@ another path) and the folder it is in. Nothing here contacts the aggregator: app
 site's own decision, made on the site. Get a model's description (JSON) from the FedFleet console.
 
 Joining: init makes the site's identity key pair next to the policy file and prints the public
-key; paste that into the console's join form (the private key never leaves this machine). The
-operator approves and the console gives a startup kit; setup checks it and writes the CA
+key and its fingerprint; send the key to a FedFleet operator, who adds the site in the console
+and checks the fingerprint with you (public-key prints it again); the private key never leaves
+this machine. The operator approves and the console gives a startup kit; setup checks it and writes the CA
 certificate and a start script, then prints the two commands to run: tailscale up (once, with
 the kit's one-time key) and the start script. A joined site trains only described models on its
 own datasets unless it was initialised with --allow-builtin.
@@ -53,6 +54,14 @@ def _make_key(folder: Path, name: str) -> str:
     return pub.read_text().strip()
 
 
+def _fingerprint(pub_line: str) -> str:
+    """SHA-256 of the key, as the control API and the Sites page show it (SHA256:..., no padding)."""
+    import base64
+    import hashlib
+    blob = base64.b64decode(pub_line.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
 def _review(info: dict) -> None:
     s = info["spec"]
     print(f"model      {s['name']}")
@@ -78,10 +87,7 @@ def _setup(path: Path, policy: dict, kit_path: Path, port: int | None = None) ->
     if not pub.exists():
         print("no site key here: run init on this machine first")
         return 1
-    import base64
-    import hashlib
-    blob = base64.b64decode(pub.read_text().split()[1])
-    mine = "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+    mine = _fingerprint(pub.read_text())
     if kit.get("fingerprint") != mine:
         print("this kit was issued for a different key than this site's; ask for a new one")
         return 1
@@ -134,7 +140,7 @@ def main(argv=None) -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--allow-builtin", action="store_true",
                    help="also run FedFleet's built-in tasks (they need node config partition-id)")
-    sub.add_parser("public-key", help="print this site's public key (for the join form)")
+    sub.add_parser("public-key", help="print this site's public key and its fingerprint")
     p = sub.add_parser("setup", help="prepare this site from the startup kit the console gave")
     p.add_argument("--kit", required=True)
     p.add_argument("--port", type=int, help="local port for this site's Flower process (only if this "
@@ -176,15 +182,19 @@ def main(argv=None) -> int:
             sp.save(path, policy)
             os.chmod(path.parent, 0o700)
             print(f"created {path}")
-            print("public key (paste it into the join form):")
-            print(_make_key(path.parent, a.name))
+            key = _make_key(path.parent, a.name)
+            print("public key (send it to the FedFleet operator, who adds this site):")
+            print(key)
+            print(f"fingerprint: {_fingerprint(key)}  (read this out when the operator asks)")
             return 0
         policy = sp.load(path)
         if policy is None:
             print(f"no policy at {path}; run init first")
             return 1
         if a.cmd == "public-key":
-            print(_make_key(path.parent, policy["site"]))
+            key = _make_key(path.parent, policy["site"])
+            print(key)
+            print(f"fingerprint: {_fingerprint(key)}")
         elif a.cmd == "setup":
             return _setup(path, policy, Path(a.kit).expanduser(), a.port)
         elif a.cmd == "add-dataset":

@@ -201,3 +201,13 @@ def test_site_without_partition_id(tmp_path):
     with pytest.raises(site_policy.SitePolicyError, match="no partition-id"):
         client_app._build(SimpleNamespace(run_config={"task": "cifar10-cnn", "head-only": True, "data-path": ""},
                                           node_config={"policy-path": str(open_policy)}))
+
+
+def test_site_prints_the_fingerprint_the_operator_sees(tmp_path, capsys):
+    pol = tmp_path / "s" / "policy.json"
+    assert site_cli.main(["--policy", str(pol), "init", "--name", "hospital-a"]) == 0
+    capsys.readouterr()
+    assert site_cli.main(["--policy", str(pol), "public-key"]) == 0
+    key_line, fp_line = capsys.readouterr().out.strip().splitlines()
+    import app as api
+    assert fp_line == f"fingerprint: {api._check_site_key(key_line)}"   # what the Sites page shows

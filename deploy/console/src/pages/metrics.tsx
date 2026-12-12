@@ -22,10 +22,10 @@ const words = (name: string) => {
 }
 
 export function MetricsPage() {
-  const { data: o, error } = useData(api.overview, 10000)
+  const { data: o, error } = useData(api.overview, 10000, [], "overview")
   const [chosen, setChosen] = React.useState<string | null>(null)
   const runId = chosen ?? o?.live?.id ?? o?.latest?.id ?? null
-  const { data: m, error: mError } = useData(() => (runId ? api.metrics(runId) : Promise.resolve(null)), 10000, [runId])
+  const { data: m, error: mError } = useData(() => (runId ? api.metrics(runId) : Promise.resolve(null)), 10000, [], `metrics:${runId}`)
   const firing = o?.alerts?.filter((a) => a.state !== "ok") ?? []
   const quiet = o?.alerts?.filter((a) => a.state === "ok") ?? []
   const rows = m?.rows ?? []

@@ -20,6 +20,8 @@ export function StateBadge({ state }: { state: string }) {
   if (s === "queued") return <Status tone="hollow">Queued</Status>
   if (state.includes("failed")) return <Status tone="bad">Failed</Status>
   if (state.includes("stopped")) return <Status tone="hollow">Stopped</Status>
+  // Ran on another aggregator (the migration drill) and was copied here: over, not stoppable here.
+  if (state.includes("elsewhere")) return <Status tone="muted">Finished elsewhere</Status>
   if (s === "unknown") return <Status tone="hollow">Unknown</Status>
   return <Status tone="muted">Completed</Status>
 }
