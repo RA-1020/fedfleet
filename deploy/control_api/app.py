@@ -9,9 +9,11 @@ neither the tunnel nor anyone on the VM's network can call this API without that
     GET  /whoami             who the gateway says is calling, and their role
 
 Roles (FEDFLEET_ROLES, default /etc/fedfleet/roles.json, {"operators": ["person@example.com",
-"service:<Access service token id>"]}): operators start and stop runs, approve descriptions and
+"service:<Access service token client id>"]}): operators start and stop runs, approve descriptions and
 joins, remove sites and power the Azure site; every other signed-in caller is a member, who can
-see everything, submit descriptions and ask to join. The caller is X-FedFleet-User, set by the
+see everything, submit descriptions and ask to join. No file: every caller is an operator (single
+account). A file that cannot be read or parsed: nobody is an operator until it is fixed (fails
+closed). The file is read on every request, so edits need no restart. The caller is X-FedFleet-User, set by the
 gateway from its Cloudflare Access sign-in (or the shared token's fingerprint) and trusted only
 with the origin key; a local caller on the aggregator (watchdog, controller) sends none and is
 "system". Without a roles file every caller is an operator, as before (single-account mode).
@@ -186,11 +188,19 @@ def _caller(request: Request) -> str:
 
 
 def _roles() -> dict | None:
+    """None only when there is no roles file (single-account mode: every caller an operator).
+    A file that exists but cannot be read or parsed fails closed: no operators until it is fixed,
+    so a typo or wrong permissions never turns every signed-in person into an operator."""
+    if not ROLES_FILE.exists():
+        return None
     try:
         r = json.loads(ROLES_FILE.read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    return r if isinstance(r, dict) else None
+        if isinstance(r, dict) and isinstance(r.get("operators", []), list):
+            return r
+        print(f"{ROLES_FILE}: expected {{\"operators\": [...]}}; nobody is an operator", file=sys.stderr)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"{ROLES_FILE} unusable ({e}); nobody is an operator", file=sys.stderr)
+    return {"operators": []}
 
 
 def _role(user: str) -> str:

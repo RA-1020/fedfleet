@@ -722,3 +722,22 @@ def test_successful_reads_kept_apart_and_rotated(monkeypatch):
         c.get("/status", headers=KEY)
     assert reads.with_name("reads.jsonl.1").exists() and reads.with_name("reads.jsonl.3").exists()
     assert not reads.with_name("reads.jsonl.4").exists()        # three old files kept, no more
+
+
+def test_unusable_roles_file_fails_closed(tmp_path, monkeypatch):
+    roles = tmp_path / "roles.json"
+    monkeypatch.setattr(api, "ROLES_FILE", roles)
+    op = {**KEY, "X-FedFleet-User": "op@example.com"}
+    assert c.get("/whoami", headers=op).json()["role"] == "operator"      # no file: single-account
+    for bad in ('{"operators": ["op@example.com"],}', '["op@example.com"]', '{"operators": "op@example.com"}'):
+        roles.write_text(bad)                                           # a typo, the wrong shape
+        assert c.get("/whoami", headers=op).json()["role"] == "member", bad
+        assert c.post("/runs/x/stop", headers=op).status_code == 403
+    roles.write_text('{"operators": ["op@example.com"]}')
+    roles.chmod(0o000)                                                  # unreadable
+    try:
+        if not os.access(roles, os.R_OK):                               # (root can read it anyway)
+            assert c.get("/whoami", headers=op).json()["role"] == "member"
+    finally:
+        roles.chmod(0o644)
+    assert c.get("/whoami", headers=op).json()["role"] == "operator"      # fixed: operator again
