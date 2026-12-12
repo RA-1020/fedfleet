@@ -439,11 +439,21 @@ def _flwr_json(*args: str) -> dict:
 # that began before the clear is thrown away (_flwr_gen), so a new run is never shown missing.
 FLWR_CACHE_S = float(os.environ.get("FEDFLEET_FLWR_CACHE_S", "15"))
 FLWR_REFRESH_S = float(os.environ.get("FEDFLEET_FLWR_REFRESH_S", "10"))    # 0: no background refresh
+# An answer older than FLWR_CACHE_S but younger than this is still shown (with one refresh started
+# behind it) rather than making the request wait: what the 12 Dec 2026 stress level needed.
+FLWR_STALE_S = float(os.environ.get("FEDFLEET_FLWR_STALE_S", "120"))
+FLWR_WAIT_S = 40          # longest a request waits for another request's flwr call
 READ_ACTIVE_S = 60
 _flwr_cache: dict[tuple, tuple[float, dict]] = {}
 _flwr_cache_lock = threading.Lock()
+_flwr_inflight: dict[tuple, threading.Event] = {}
 _flwr_gen = 0
 _last_read = float("-inf")   # monotonic time; never read yet (0 would count as "recent" just after boot)
+# One flwr call per question at a time. Under load each call slows down (100 console users on
+# 12 Dec 2026: CPU at 100%); without this, every request that found the cache expired started its
+# own flwr process (about 100-200 MB each), which slowed the next calls further: the control API
+# grew from 106 MB to 1.7 GB and answers took up to 60 s. Now one request (or the refresher) asks
+# Flower and the others wait for its answer, or are shown the last one while it is fetched.
 
 
 def _flwr_store(args: tuple, value: dict, gen: int) -> None:
@@ -452,18 +462,62 @@ def _flwr_store(args: tuple, value: dict, gen: int) -> None:
             _flwr_cache[args] = (time.monotonic(), value)
 
 
+def _flwr_fetch(args: tuple, wait: bool = True) -> dict | None:
+    """Ask Flower once for `args`, sharing a call already in progress. A request that finds one
+    waits for it (wait=True) or returns None at once (wait=False: the refresher, a background
+    refresh). Errors reach the caller that made the call; a waiter whose call failed raises too."""
+    with _flwr_cache_lock:
+        ev = _flwr_inflight.get(args)
+        leader = ev is None
+        if leader:
+            ev = _flwr_inflight[args] = threading.Event()
+            gen = _flwr_gen
+    if not leader:
+        if not wait:
+            return None
+        ev.wait(FLWR_WAIT_S)
+        with _flwr_cache_lock:
+            hit = _flwr_cache.get(args)
+        if hit is None:
+            raise RuntimeError("Flower did not answer")
+        return hit[1]
+    try:
+        value = _flwr_json(*args)           # errors are raised, never cached
+        _flwr_store(args, value, gen)
+        return value
+    finally:
+        with _flwr_cache_lock:
+            _flwr_inflight.pop(args, None)
+        ev.set()
+
+
+def _flwr_refresh_behind(args: tuple) -> None:
+    try:
+        _flwr_fetch(args, wait=False)
+    except Exception:
+        pass                                # the next request tries again
+
+
 def _flwr_cached(*args: str, fresh: bool = False) -> dict:
     global _last_read
     now = time.monotonic()
     with _flwr_cache_lock:
         _last_read = now
         hit = _flwr_cache.get(args)
-        if hit and not fresh and now - hit[0] < FLWR_CACHE_S:
-            return hit[1]
+        age = now - hit[0] if hit else None
+        busy = args in _flwr_inflight
         gen = _flwr_gen
-    value = _flwr_json(*args)               # errors are raised, never cached
-    _flwr_store(args, value, gen)
-    return value
+    if fresh:                               # deciding something (start or stop a run): ask now
+        value = _flwr_json(*args)
+        _flwr_store(args, value, gen)
+        return value
+    if hit and age < FLWR_CACHE_S:
+        return hit[1]
+    if hit and age < FLWR_STALE_S:          # show the last answer; one refresh behind it
+        if not busy:
+            threading.Thread(target=_flwr_refresh_behind, args=(args,), daemon=True).start()
+        return hit[1]
+    return _flwr_fetch(args)
 
 
 def _flwr_invalidate() -> None:
@@ -477,14 +531,10 @@ def _flwr_refresh_once() -> None:
     """Refresh the run and site lists if someone has read recently (no work when nobody looks)."""
     with _flwr_cache_lock:
         idle = time.monotonic() - _last_read > READ_ACTIVE_S
-        gen = _flwr_gen
     if idle:
         return
     for args in (("ls",), ("supernode", "ls")):
-        try:
-            _flwr_store(args, _flwr_json(*args), gen)
-        except Exception:
-            pass                            # the next request asks Flower itself
+        _flwr_refresh_behind(args)
 
 
 def _flwr_refresher() -> None:
