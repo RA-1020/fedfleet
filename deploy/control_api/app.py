@@ -190,10 +190,12 @@ def _caller(request: Request) -> str:
 def _roles() -> dict | None:
     """None only when there is no roles file (single-account mode: every caller an operator).
     A file that exists but cannot be read or parsed fails closed: no operators until it is fixed,
-    so a typo or wrong permissions never turns every signed-in person into an operator."""
-    if not ROLES_FILE.exists():
-        return None
+    so a typo or wrong permissions never turns every signed-in person into an operator. Not being
+    allowed to look in its folder (exists() raises PermissionError) also fails closed: the folder
+    must be searchable by the API's user (0755, as rebuild/install.sh makes it)."""
     try:
+        if not ROLES_FILE.exists():
+            return None
         r = json.loads(ROLES_FILE.read_text())
         if isinstance(r, dict) and isinstance(r.get("operators", []), list):
             return r
