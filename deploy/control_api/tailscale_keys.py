@@ -5,8 +5,10 @@ that site only: single use, valid for an hour, pre-approved, and carrying only t
 site gets (tag:guest-site plus its data-residency tag). The tailnet policy lets those tags
 reach the aggregator's site port (9092) and nothing else.
 
-The key is made with a Tailscale OAuth client that has only the auth_keys scope and only these
-tags, so even if its secret leaked it could only add devices that reach the site port. The
+The key is made with a Tailscale OAuth client that has only the auth_keys scope and only the tag
+tag:fedfleet-joiner, which owns these tags (deploy/tailscale/policy.hujson), so even if its secret
+leaked it could only add devices that reach the site port. The client must not carry the site tags
+itself: Tailscale then allows only keys with all of them at once. The
 secret is a root-only file handed to the control API by systemd (LoadCredential=tailscale-oauth),
 as the Azure credential is handed to the elasticity controller:
 

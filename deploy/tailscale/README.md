@@ -19,3 +19,10 @@ To change it: edit this file in a pull request, paste it into the JSON editor, s
 `tests` run on save), then check `ssh ubuntu@fedfleet-agg 'echo ok'` and `nc -zv fedfleet-agg 9092`.
 Residency check of 24 Nov 2026: with tag:residency-apac the Azure site took part in a 2-round run
 (3 sites online); with tag:residency-eu it could not connect (2 sites online).
+
+Joining sites (task C2): the control API mints each joining site a one-time key through a Tailscale
+OAuth client (Settings > Trust credentials) with the scope auth_keys (write) and the one tag
+`tag:fedfleet-joiner`, which owns `tag:guest-site` and the residency tags. Give the client that one
+tag only: Tailscale refuses a key that carries some but not all of a client's own tags ("requested
+tags [...] are invalid or not permitted", 400), which is what happened on 12 Dec 2026 with a client
+holding guest-site, residency-apac and residency-eu directly.
