@@ -525,6 +525,53 @@ def _flwr_invalidate() -> None:
     with _flwr_cache_lock:
         _flwr_cache.clear()
         _flwr_gen += 1
+    with _shared_lock:
+        _shared_cache.clear()
+
+
+# The console's three polled answers (/overview, /alerts, a run's /metrics) are the same for every
+# caller and their data changes every 5 to 10 s at most, yet each request rebuilt them: on 12 Dec
+# 2026 the API topped out at about 14 requests a second on the A1's 2 cores, about 23 open console
+# tabs (each asks 3 times every 5 s). Each answer is now built at most once every SHARED_S seconds
+# and shared, and while one request builds it the others wait for that one instead of building
+# their own. Errors (a missing run, Prometheus down) are never kept. Starting or stopping a run
+# clears them, with the Flower cache.
+SHARED_S = float(os.environ.get("FEDFLEET_SHARED_S", "2"))
+_shared_cache: dict[str, tuple[float, dict]] = {}
+_shared_inflight: dict[str, threading.Event] = {}
+_shared_lock = threading.Lock()
+
+
+def _shared(key: str, build) -> dict:
+    if SHARED_S <= 0:
+        return build()
+    while True:
+        with _shared_lock:
+            hit = _shared_cache.get(key)
+            if hit and time.monotonic() - hit[0] < SHARED_S:
+                return hit[1]
+            ev = _shared_inflight.get(key)
+            leader = ev is None
+            if leader:
+                ev = _shared_inflight[key] = threading.Event()
+        if leader:
+            break
+        if not ev.wait(FLWR_WAIT_S):        # the builder is stuck: build it ourselves
+            return build()
+        with _shared_lock:
+            hit = _shared_cache.get(key)
+        if hit:                             # built while we waited
+            return hit[1]
+        # the builder failed: try again (one of the waiters becomes the builder)
+    try:
+        value = build()
+        with _shared_lock:
+            _shared_cache[key] = (time.monotonic(), value)
+        return value
+    finally:
+        with _shared_lock:
+            _shared_inflight.pop(key, None)
+        ev.set()
 
 
 def _flwr_refresh_once() -> None:
@@ -929,6 +976,10 @@ def _site_label(s: dict) -> str:
 def run_metrics(name: str) -> dict:
     """Every round of one run with the values the Grafana panels plot, for the console's Metrics page.
     Read from the run's rounds.jsonl, the file the exporter turns into Prometheus metrics, so the two agree."""
+    return _shared(f"metrics:{name}", lambda: _run_metrics(name))
+
+
+def _run_metrics(name: str) -> dict:
     path = _run_files().get(name)
     if path is None:
         raise HTTPException(404, "no such run")
@@ -989,6 +1040,10 @@ def _plain(template: str | None) -> str:
 @app.get("/alerts", dependencies=[Depends(require_key)])
 def alerts() -> dict:
     """The alert rules and their state as Prometheus evaluates them (the same rules that message Telegram)."""
+    return _shared("alerts", _alerts)
+
+
+def _alerts() -> dict:
     try:
         groups = _prometheus_rules()["data"]["groups"]
     except Exception:
@@ -1108,6 +1163,10 @@ def _recent_events(n: int) -> list[dict]:
 
 @app.get("/overview", dependencies=[Depends(require_key)])
 def overview() -> dict:
+    return _shared("overview", _overview)
+
+
+def _overview() -> dict:
     try:
         flwr_runs = _flwr_runs()
     except Exception:
