@@ -28,3 +28,21 @@ were measured); the gateway test checks that limit itself.
 requests fail or the 95th percentile passes 20 s, and saves the k6 summary, vmstat and the API's
 memory under `~/fedfleet-loadtest/<tag>/`. Requests carry the User-Agent `fedfleet-k6-loadtest/1.0`,
 so they can be told apart in the audit log.
+
+## D3 section 3.3: low, normal and peak (d3_levels.js)
+
+Each virtual user is one open console tab on the Overview page: every 5 s it fetches `/overview`,
+`/alerts` and the latest run's rounds, as the console does. Levels (`scripts/d3_load.sh`, on the
+aggregator, 180 s each): low 2 users and no training; normal 10 users with one training run in
+progress; peak 50 users with one run; stress 100 users and no training. The run for normal and
+peak is started from the console beforehand; the script checks. Each level's folder
+(`~/fedfleet-loadtest/d3-<level>-<time>/`) holds the k6 summary, vmstat, memory every 5 s (machine,
+control API and SuperLink cgroups), the overview before and after, and the run's rounds;
+`scripts/d3_table.py` turns the folders into the table (requests, throughput, response times,
+CPU, memory, instances, training round time, estimated cost per hour at list prices).
+
+k6 on the aggregator (arm64), in /tmp only:
+
+    cd /tmp && curl -fsSLO https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-arm64.tar.gz
+    echo "7bb415f59d81ad649a86f6da6b3e1bd2e4e64e84909deef13e9bca70608abccb  k6-v2.4.0-linux-arm64.tar.gz" | sha256sum -c
+    tar xzf k6-v2.4.0-linux-arm64.tar.gz      # the checksum is from the release's k6-v2.4.0-checksums.txt
