@@ -87,7 +87,7 @@ jobs:
       # into PROM_SHA256 by hand, so a bump fails here until someone has checked it.
       - name: Alert rules
         env:
-          PROM_VERSION: "3.5.0"
+          PROM_VERSION: "3.17.0"
           PROM_SHA256: "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a"
         run: |
           d="prometheus-$PROM_VERSION.linux-amd64"
